@@ -1,0 +1,110 @@
+from contextlib import asynccontextmanager
+import logging
+from fastapi import FastAPI, HTTPException, Query, status
+
+from cloud.services.repository import get_reminder_repository
+from cloud.scheduler.worker import get_scheduler_worker
+from cloud.config.settings import cloud_settings
+from shared.enums.reminder import ReminderStatus
+from shared.schemas.reminder import (
+    ReminderCreate,
+    ReminderResponse,
+    ReminderUpdate,
+)
+
+logging.basicConfig(level=cloud_settings.LOG_LEVEL)
+logger = logging.getLogger("cloud.api")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifecycle manager: starts background scheduler on startup and stops on shutdown."""
+    logger.info("Initializing Cloud Service...")
+    scheduler = get_scheduler_worker()
+    scheduler.start()
+    yield
+    logger.info("Shutting down Cloud Service...")
+    scheduler.stop()
+
+
+app = FastAPI(
+    title="Personal AI Assistant - Cloud Service",
+    description="Always-on backend providing scheduling, Supabase persistence, and notification dispatch.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+@app.get("/health", tags=["Health"])
+@app.get("/api/v1/health", tags=["Health"])
+async def health_check():
+    return {
+        "status": "healthy",
+        "service": "cloud-service",
+        "supabase_configured": cloud_settings.is_supabase_configured,
+        "environment": cloud_settings.ENVIRONMENT,
+    }
+
+
+@app.post(
+    "/api/v1/reminders",
+    response_model=ReminderResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Reminders"],
+)
+async def create_reminder(payload: ReminderCreate):
+    repo = get_reminder_repository()
+    try:
+        created = await repo.create(payload)
+        logger.info(f"Reminder created: id={created.id}, title='{created.title}', at={created.scheduled_at}")
+        return created
+    except Exception as e:
+        logger.error(f"Error creating reminder: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to persist reminder: {str(e)}",
+        )
+
+
+@app.get(
+    "/api/v1/reminders",
+    response_model=list[ReminderResponse],
+    tags=["Reminders"],
+)
+async def list_reminders(
+    status: ReminderStatus | None = Query(default=None, description="Filter reminders by status")
+):
+    repo = get_reminder_repository()
+    return await repo.list_reminders(status=status)
+
+
+@app.get(
+    "/api/v1/reminders/{reminder_id}",
+    response_model=ReminderResponse,
+    tags=["Reminders"],
+)
+async def get_reminder(reminder_id: str):
+    repo = get_reminder_repository()
+    reminder = await repo.get_by_id(reminder_id)
+    if not reminder:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Reminder with ID '{reminder_id}' not found.",
+        )
+    return reminder
+
+
+@app.patch(
+    "/api/v1/reminders/{reminder_id}",
+    response_model=ReminderResponse,
+    tags=["Reminders"],
+)
+async def update_reminder(reminder_id: str, payload: ReminderUpdate):
+    repo = get_reminder_repository()
+    updated = await repo.update(reminder_id, payload)
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Reminder with ID '{reminder_id}' not found.",
+        )
+    return updated
