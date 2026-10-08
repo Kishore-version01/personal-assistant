@@ -30,7 +30,7 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["agent*", "cloud*", "shared*"]
+include = ["agent*", "cloud*", "shared*", "local*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
