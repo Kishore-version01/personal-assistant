@@ -40,3 +40,11 @@
 * **Context:** Granting LLMs direct tool execution, raw DB query execution, or filesystem access creates severe security and hallucination vulnerabilities.
 * **Decision:** The LLM only proposes structured action requests (`{"tool": "...", "arguments": {...}}`). The host application validates parameters via Pydantic schemas, evaluates permissions (`READ`/`SUGGEST`/`PREPARE`/`EXECUTE`), and executes the action.
 * **Consequences:** Complete isolation, deterministic security enforcement, and high auditability.
+
+---
+
+## ADR-006: Gemini API Free Tier as Optional Fast Inference Provider (Hybrid Architecture)
+* **Status:** Accepted
+* **Context:** Running 8B–12B models purely on a 16 GB machine with integrated graphics relies heavily on CPU inference, which can introduce noticeable response latency (5–15s) and memory pressure. Meanwhile, the Google AI Studio Gemini API offers a free tier (e.g. 15 RPM, 1,500 RPD for Gemini Flash) with near-instant responses (<1s) and zero local memory consumption.
+* **Decision:** Add `GeminiProvider` to the existing `LLMProvider` abstraction layer. Users can toggle between `MODEL_PROVIDER=gemini` (fast, free cloud reasoning) and `MODEL_PROVIDER=ollama` (100% private, local offline execution) via configuration.
+* **Consequences:** Preserves the core architecture unchanged (request router, schema validation, permissions, Supabase persistence, cloud scheduler). Deterministic operations continue to bypass the LLM, preserving the user's free API quota. Offline privacy remains fully supported as a first-class configuration option.

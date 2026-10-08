@@ -467,7 +467,10 @@ Possible implementations:
 LLMProvider
     │
     ├── LocalModelProvider
-    │       └── Ollama / llama.cpp
+    │       └── Ollama / llama.cpp (Private / Offline)
+    │
+    ├── GeminiProvider
+    │       └── Google AI Studio (Free Tier / Ultra-Fast)
     │
     ├── MockProvider
     │       └── Automated testing
@@ -475,14 +478,14 @@ LLMProvider
     └── Future providers
 ```
 
-The actual model is selected through configuration.
+The actual model and provider are selected through configuration.
 
 For example:
 
 ```text
-MODEL_NAME=...
-MODEL_RUNTIME=...
-MODEL_QUANTIZATION=...
+MODEL_PROVIDER=gemini # or "ollama", "mock"
+MODEL_NAME=gemini-1.5-flash
+GEMINI_API_KEY=...
 ```
 
 This allows the model to be changed without rewriting the agent.

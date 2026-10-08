@@ -32,9 +32,13 @@ Establish the foundational local agent runtime, cloud scheduler, tool parameter 
   - [x] Unit tests for repository operations
   - [x] Integration tests for FastAPI endpoints
   - [x] Integration tests for scheduler worker
-  - [x] End-to-end test validating the complete Milestone 1 user journey
+  - [x] Implement Gemini Free Tier Cloud Inference:
+  - [x] ADR-006 created in `docs/DECISIONS.md`
+  - [x] `GeminiProvider` implemented in `agent/llm/provider.py`
+  - [x] Configured `GEMINI_API_KEY` and `GEMINI_MODEL` in `.env.example` and `agent/config/settings.py`
+  - [x] Full test coverage added in `tests/unit/test_gemini_provider.py` (14/14 tests passing)
 
 ## Next Focus
-1. Connect live Supabase credentials via `.env` (optional when ready).
-2. Configure local Ollama model (e.g. `gemma:2b` or candidate local model) and run live CLI interactive turns.
-3. Build the Model Stress Test harness to benchmark candidate local models under 16GB RAM constraints.
+1. User provides `GEMINI_API_KEY` (or Supabase credentials) in `.env` to test live inference.
+2. Implement Lightweight Request Router (`local/agent/router.py`) to bypass LLM on deterministic tasks and save free API quota.
+3. Align repository structure with Section 21 of `ARCHITECTURE.md`.

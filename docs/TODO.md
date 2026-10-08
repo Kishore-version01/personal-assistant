@@ -23,7 +23,8 @@
 
 ### Phase 4: Local Agent Runtime & Tool System
 - [x] Implement `LLMProvider` abstraction (`agent/llm/provider.py`)
-- [x] Implement `OllamaProvider` and `MockLLMProvider`
+- [x] Implement `GeminiProvider` (Google AI Studio Free Tier) for low-latency reasoning
+- [x] Implement `OllamaProvider` (Local/Offline) and `MockLLMProvider`
 - [x] Implement `BaseTool` class and parameter validation engine (`agent/tools/base.py`)
 - [x] Implement `CreateReminderTool` calling the Cloud API (`agent/tools/reminder.py`)
 - [x] Implement Agent loop (`agent/runtime/agent.py`)

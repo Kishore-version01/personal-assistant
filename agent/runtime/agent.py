@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 
-from agent.llm.provider import LLMProvider, MockLLMProvider, OllamaProvider
+from agent.llm.provider import GeminiProvider, LLMProvider, MockLLMProvider, OllamaProvider
 from agent.tools.base import ToolRegistry
 from agent.tools.reminder import CreateReminderTool
 from agent.config.settings import agent_settings
@@ -30,6 +30,11 @@ class AgentRuntime:
     def _create_default_provider(self) -> LLMProvider:
         if agent_settings.MODEL_PROVIDER == "mock":
             return MockLLMProvider()
+        elif agent_settings.MODEL_PROVIDER == "gemini":
+            return GeminiProvider(
+                api_key=agent_settings.GEMINI_API_KEY,
+                model_name=agent_settings.MODEL_NAME,
+            )
         return OllamaProvider(
             model_name=agent_settings.MODEL_NAME,
             base_url=agent_settings.OLLAMA_BASE_URL,

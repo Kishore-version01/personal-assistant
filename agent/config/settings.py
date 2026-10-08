@@ -9,8 +9,9 @@ class AgentSettings(BaseSettings):
     )
 
     # LLM Provider Configuration
-    MODEL_PROVIDER: str = "ollama"  # "ollama", "mock", "llamacpp"
-    MODEL_NAME: str = "gemma:2b"
+    MODEL_PROVIDER: str = "gemini"  # "gemini", "ollama", "mock", "llamacpp"
+    MODEL_NAME: str = "gemini-1.5-flash"
+    GEMINI_API_KEY: str = ""
     OLLAMA_BASE_URL: str = "http://localhost:11434"
 
     # Cloud Service endpoint
