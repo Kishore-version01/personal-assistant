@@ -31,5 +31,8 @@ Build the cross-platform mobile client application that allows users to chat wit
 - [x] Phase 3.5: Notification Delivery Pipeline with Bounded Exponential Backoff (`NotificationDispatcher`)
 - [x] Phase 3.6: Full Lifecycle E2E Integration Suite (789 tests passing, 0 failures, 0 warnings)
 
+### Completed: Phase 4 — Frontend UI (Mobile App / React Native & Expo)
+- [x] Phase 4.1: Expo Scaffolding & Native Infrastructure (`frontend/` - Expo TypeScript, `SecureCredentialStore`, `NotificationService`, 32 unit tests passing)
+
 ## Next Immediate Step
-Begin Phase 4: Scaffold the Mobile Application architecture (React Native / Expo), configure local secure key storage for the user's Gemini key, and set up notification token registration.
+Begin Phase 4.2: Local AI Reasoning Client & Credential Configuration Screen (or next authorized Phase 4 milestone).
