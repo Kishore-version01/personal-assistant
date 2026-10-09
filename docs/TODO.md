@@ -35,48 +35,79 @@
 - [x] Calendar query parser (Free time, Conflicts, Schedule summary) (`local/router/parsers/calendar_parser.py`)
 
 ### Phase 1.5: Global Request Router & Runtime Wiring
-- [x] Intent classifier implementing 3-way routing hierarchy (`local/router/router.py`):
-  1. `DETERMINISTIC`: Pure Python execution (< 1ms latency, zero LLM calls, zero Ollama CPU usage)
-  2. `ASK_CLARIFICATION`: Immediate clarification for ambiguous or unparseable inputs
-  3. `ESCALATE_TO_AI`: Clean escalation for complex planning, reasoning, and trade-offs
+- [x] Intent classifier implementing 3-way routing hierarchy (`local/router/router.py`)
 - [x] Agent Runtime integration (`agent/runtime/agent.py`) with zero-cost deterministic bypass
-- [x] Comprehensive test suite: 294 passing tests (unit, integration, and E2E)
 
 ---
 
-## Phase 2: AI Reasoning & Hybrid Planning Modules (Active Focus)
+## Phase 2: AI Reasoning & Hybrid Planning Modules (Completed)
 > **Goal:** Use AI strictly for interpretation, goal extraction, and complex constraint reasoning.
 
-### Phase 2.1: Unstructured Goal & Constraint Extractor
-- [ ] Extract structured goals (e.g. "8 hours Maths") and constraints ("evenings only", "no study after 10 PM")
-- [ ] Standardized structured output schema for proposals
+### Phase 2.1: Planning Schemas & Domain Contracts
+- [x] Strict Pydantic contracts for `ScheduleGoal`, `ScheduleConstraint`, `ProposedSession`, `ScheduleProposal` (`shared/schemas/planning.py`)
+- [x] Case-insensitive enums, duration boundaries, and timezone awareness
 
-### Phase 2.2: Hybrid Schedule Optimizer
-- [ ] AI extracts goals & constraints -> Deterministic math engine generates/validates schedule -> AI summarizes trade-offs
-- [ ] Explanation & reasoning generation for schedule proposals
+### Phase 2.2: AI Goal & Constraint Extractor
+- [x] Information extraction from natural language into `ExtractedPlanningIntent` (`local/agent/reasoning/extractor.py`)
+- [x] Zero timestamp hallucination; purely identifies goals, durations, and restrictions
 
-### Phase 2.3: Application-Controlled Validation & Approval Layer
-- [ ] Deterministic validation before any AI proposal is shown to user
-- [ ] Staging pending actions (`PREPARE` state) for explicit user approval before execution
+### Phase 2.3: Deterministic Hybrid Solver
+- [x] Greedy priority-based slot allocation with zero overlaps (`local/agent/reasoning/solver.py`)
+- [x] Enforces half-open intervals $[start, end)$, break buffers, cutoffs, and session boundaries
+
+### Phase 2.4: Trade-Off & Schedule Explainer
+- [x] Generates clear conversational explanations and pinpoints over-constrained trade-offs (`local/agent/reasoning/explainer.py`)
+
+### Phase 2.5 & 2.6: Approval Gate & Action Staging
+- [x] Human-in-the-loop approval gate with cryptographic tokens (`local/agent/reasoning/approval.py`)
+- [x] Immutable `ActionPlan` staging with recipient push token association (`local/agent/reasoning/staging.py`)
 
 ---
 
-## Phase 3: Cloud Persistence & Always-On Execution
-- [ ] Expand Supabase schema for `tasks`, `schedules`, and `pending_actions`
-- [ ] Cloud background scheduler for recurring reminders and scheduled events
-- [ ] Multi-channel notification delivery (console, webhook, push)
+## Phase 3: AI-Credential-Isolated Persistence & Scheduling Engine (Completed)
+> **Goal:** Cloud-based persistence, background scheduling, and notification delivery with zero AI credential exposure.
+
+### Phase 3.1: PostgreSQL Schema & Persistence Contracts
+- [x] DDL for `action_plans` and `scheduled_sessions` with indexing and constraints (`cloud/db/schema.sql`)
+- [x] Transport contracts: `CommitPlanRequest`, `CommitPlanResponse`, `ClaimedSession` (`shared/schemas/commit.py`)
+
+### Phase 3.2: Dual-Mode Session Repository
+- [x] Thread-safe `InMemorySessionRepository` with atomic rollback and idempotency testing (`cloud/db/in_memory_session_repo.py`)
+- [x] Production `SupabaseSessionRepository` backed by atomic RPC functions (`cloud/db/supabase_session_repo.py`)
+
+### Phase 3.3: Planning Commit API Endpoint
+- [x] `POST /api/v1/plans/commit` with constant-time API key verification (`cloud/api/routes/planning.py`)
+- [x] Stripe-style idempotency (200 OK replay on match, 409 Conflict on payload mismatch)
+
+### Phase 3.4: Cloud Event Scheduler with Tokenized Leases
+- [x] Single-worker `SessionSchedulerWorker` with atomic status claiming (`cloud/scheduler/worker.py`)
+- [x] Lease expiration recovery and stale worker protection (`StaleClaimError`)
+
+### Phase 3.5: Notification Delivery Pipeline
+- [x] Provider abstraction (`NotificationProvider`) and deterministic simulator (`FakeNotificationProvider`)
+- [x] `NotificationDispatcher` with bounded exponential backoff retries (`cloud/notifications/dispatcher.py`)
+- [x] Fail-closed production check (disallows fake provider in production)
+
+### Phase 3.6: Full Lifecycle E2E Integration Suite
+- [x] Comprehensive integration suite connecting Phase 2.5 approval to confirmed notification delivery (`tests/integration/test_full_lifecycle_e2e.py`)
+- [x] Verified recipient push token flow through entire pipeline
+- [x] 789 passing tests across full repository suite
 
 ---
 
-## Phase 4: Frontend Interface (React + TypeScript + Vite)
-> **Goal:** User-friendly web/desktop interface for chat, schedules, and approvals.
+## Phase 4: Frontend UI (Mobile App / React Native & Expo) (Active Focus)
+> **Goal:** Build the cross-platform mobile app that executes local reasoning, safely stores the user's Gemini key, and receives native push notifications.
 
-### Phase 4.1: Frontend Setup & Component Architecture
-- [ ] Vite + React + Tailwind CSS client
-- [ ] API client communicating with Local Agent & Cloud API
+### Phase 4.1: Mobile Application Scaffolding
+- [ ] React Native / Expo project setup
+- [ ] Safe local storage for personal Google AI Studio Gemini API key (`expo-secure-store`)
+- [ ] Native push notification token registration (`expo-notifications`)
 
-### Phase 4.2: UI Capabilities
-- [ ] Chat conversation view with status badges (Deterministic Code vs AI Reasoning)
-- [ ] Interactive Calendar & Schedule Timeline view
-- [ ] Task & Reminder management boards
-- [ ] Pending Action Approval modals (Approve / Reject / Revise)
+### Phase 4.2: Mobile UI & Conversational Interface
+- [ ] Chat screen with voice/text input and real-time execution indicator pills (Deterministic vs. AI)
+- [ ] Interactive Schedule Proposal card with One-Tap "Approve / Reject" buttons
+- [ ] Calendar Timeline view showing scheduled sessions and tasks
+
+### Phase 4.3: Cloud Client & Push Delivery Connection
+- [ ] Client HTTP service connecting local approval to Cloud API (`POST /api/v1/plans/commit`)
+- [ ] Live notification reception on device lock screen

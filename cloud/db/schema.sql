@@ -1,0 +1,374 @@
+-- ==============================================================================
+-- Schema for Personal AI Assistant Cloud Execution & Persistence (Phase 3.1)
+-- ==============================================================================
+
+
+-- 1. Action Plans Table (Persistent Idempotency Record)
+CREATE TABLE IF NOT EXISTS action_plans (
+    approval_id TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    total_sessions INTEGER NOT NULL CHECK (total_sessions >= 0),
+    status TEXT NOT NULL DEFAULT 'EXECUTED'
+        CHECK (status IN ('STAGED', 'EXECUTED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. Scheduled Sessions Table (Concrete Execution Workloads)
+CREATE TABLE IF NOT EXISTS scheduled_sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    approval_id TEXT NOT NULL
+        REFERENCES action_plans(approval_id)
+        ON DELETE CASCADE,
+
+    task_name TEXT NOT NULL,
+
+    start_time TIMESTAMPTZ NOT NULL,
+
+    end_time TIMESTAMPTZ NOT NULL,
+
+    duration_mins INTEGER NOT NULL
+        CHECK (duration_mins > 0),
+
+    notification_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (
+            notification_status IN (
+                'pending',
+                'claimed',
+                'delivered',
+                'failed'
+            )
+        ),
+
+    claimed_at TIMESTAMPTZ,
+    claim_expires_at TIMESTAMPTZ,
+    claim_token TEXT,
+    claim_owner TEXT,
+
+    delivery_attempts INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at TIMESTAMPTZ,
+    next_retry_at TIMESTAMPTZ,
+    last_failure_reason TEXT,
+    last_failure_at TIMESTAMPTZ,
+    delivered_at TIMESTAMPTZ,
+    recipient TEXT,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CHECK (end_time > start_time)
+);
+
+-- 3. Indexes for Time-Window, Notification, and Lease Lookups
+CREATE INDEX IF NOT EXISTS idx_sessions_window
+ON scheduled_sessions (start_time, end_time);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_notification
+ON scheduled_sessions (notification_status, start_time);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_claim_lease
+ON scheduled_sessions (notification_status, claim_expires_at);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_approval_id
+ON scheduled_sessions (approval_id);
+
+-- 4. Atomic Commit Function with Advisory Lock & Fingerprint Verification
+CREATE OR REPLACE FUNCTION commit_action_plan(
+    p_approval_id TEXT,
+    p_fingerprint TEXT,
+    p_sessions JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_existing_fingerprint TEXT;
+    v_existing_total INTEGER;
+    v_session_count INTEGER;
+    v_sess JSONB;
+    v_lock_key BIGINT;
+BEGIN
+    -- Advisory transaction lock scoped to approval_id to serialize concurrent commits of same plan
+    v_lock_key := hashtext(p_approval_id)::bigint;
+    PERFORM pg_advisory_xact_lock(v_lock_key);
+
+
+    -- Check if plan already exists
+    SELECT fingerprint, total_sessions
+    INTO v_existing_fingerprint, v_existing_total
+    FROM action_plans
+    WHERE approval_id = p_approval_id;
+
+    IF FOUND THEN
+        -- Verify logical plan equality
+        IF v_existing_fingerprint = p_fingerprint THEN
+            RETURN jsonb_build_object(
+                'approval_id', p_approval_id,
+                'sessions_created', v_existing_total,
+                'is_idempotent_replay', true
+            );
+        ELSE
+            RAISE EXCEPTION 'IDEMPOTENCY_CONFLICT: approval_id % already exists with different payload', p_approval_id;
+        END IF;
+    END IF;
+
+    -- Validate sessions array
+    v_session_count := jsonb_array_length(p_sessions);
+    IF v_session_count < 1 THEN
+        RAISE EXCEPTION 'INVALID_PAYLOAD: sessions array must not be empty';
+    END IF;
+
+    -- Insert action plan record
+    INSERT INTO action_plans (approval_id, fingerprint, total_sessions, status)
+    VALUES (p_approval_id, p_fingerprint, v_session_count, 'EXECUTED');
+
+    -- Insert each session record
+    FOR v_sess IN SELECT * FROM jsonb_array_elements(p_sessions)
+    LOOP
+        INSERT INTO scheduled_sessions (
+            approval_id,
+            task_name,
+            start_time,
+            end_time,
+            duration_mins,
+            notification_status,
+            recipient
+        ) VALUES (
+            p_approval_id,
+            (v_sess->>'task_name')::TEXT,
+            (v_sess->>'start')::TIMESTAMPTZ,
+            (v_sess->>'end')::TIMESTAMPTZ,
+            (v_sess->>'duration_mins')::INTEGER,
+            COALESCE(v_sess->>'notification_status', 'pending')::TEXT,
+            (v_sess->>'recipient')::TEXT
+        );
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'approval_id', p_approval_id,
+        'sessions_created', v_session_count,
+        'is_idempotent_replay', false
+    );
+END;
+$$;
+
+
+-- 5. Atomic Claim Due Sessions Function (FOR UPDATE SKIP LOCKED with Lease Assignment)
+CREATE OR REPLACE FUNCTION claim_due_sessions(
+    p_now TIMESTAMPTZ,
+    p_batch_size INTEGER,
+    p_lease_seconds INTEGER,
+    p_worker_id TEXT
+)
+RETURNS TABLE (
+    id UUID,
+    approval_id TEXT,
+    task_name TEXT,
+    start_time TIMESTAMPTZ,
+    end_time TIMESTAMPTZ,
+    duration_mins INTEGER,
+    notification_status TEXT,
+    claimed_at TIMESTAMPTZ,
+    claim_expires_at TIMESTAMPTZ,
+    claim_token TEXT,
+    claim_owner TEXT,
+    delivery_attempts INTEGER,
+    last_attempt_at TIMESTAMPTZ,
+    next_retry_at TIMESTAMPTZ,
+    last_failure_reason TEXT,
+    last_failure_at TIMESTAMPTZ,
+    delivered_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ,
+    recipient TEXT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+    RETURN QUERY
+    WITH eligible AS (
+        SELECT s.id AS eligible_id
+        FROM scheduled_sessions s
+        WHERE (
+            -- Either pending, due, and past any scheduled retry backoff delay
+            (
+                s.notification_status = 'pending'
+                AND s.start_time <= p_now
+                AND (s.next_retry_at IS NULL OR s.next_retry_at <= p_now)
+            )
+            OR
+            -- Or claimed but lease expired (crash recovery)
+            (
+                s.notification_status = 'claimed'
+                AND s.claim_expires_at IS NOT NULL
+                AND s.claim_expires_at <= p_now
+            )
+        )
+        ORDER BY s.start_time ASC, s.created_at ASC
+        LIMIT p_batch_size
+        FOR UPDATE SKIP LOCKED
+    )
+    UPDATE scheduled_sessions s
+    SET
+        notification_status = 'claimed',
+        claimed_at = p_now,
+        claim_expires_at = p_now + (p_lease_seconds || ' seconds')::INTERVAL,
+        claim_token = gen_random_uuid()::TEXT,
+        claim_owner = p_worker_id
+    FROM eligible
+    WHERE s.id = eligible.eligible_id
+    RETURNING
+        s.id,
+        s.approval_id,
+        s.task_name,
+        s.start_time,
+        s.end_time,
+        s.duration_mins,
+        s.notification_status,
+        s.claimed_at,
+        s.claim_expires_at,
+        s.claim_token,
+        s.claim_owner,
+        s.delivery_attempts,
+        s.last_attempt_at,
+        s.next_retry_at,
+        s.last_failure_reason,
+        s.last_failure_at,
+        s.delivered_at,
+        s.created_at,
+        s.recipient;
+END;
+$$;
+
+
+-- 6. Atomic Release Session Claim Function (Token-Guarded)
+CREATE OR REPLACE FUNCTION release_session_claim(
+    p_session_id UUID,
+    p_claim_token TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_updated INTEGER;
+BEGIN
+    UPDATE scheduled_sessions
+    SET notification_status = 'pending',
+        claimed_at = NULL,
+        claim_expires_at = NULL,
+        claim_token = NULL,
+        claim_owner = NULL
+    WHERE id = p_session_id
+      AND notification_status = 'claimed'
+      AND claim_token = p_claim_token;
+
+    GET DIAGNOSTICS v_updated = ROW_COUNT;
+    RETURN v_updated > 0;
+END;
+$$;
+
+
+-- 7. Atomic Record Delivery Success Function (Token-Guarded)
+CREATE OR REPLACE FUNCTION record_delivery_success(
+    p_session_id UUID,
+    p_claim_token TEXT,
+    p_delivered_at TIMESTAMPTZ
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_updated INTEGER;
+BEGIN
+    UPDATE scheduled_sessions
+    SET notification_status = 'delivered',
+        delivered_at = COALESCE(p_delivered_at, NOW()),
+        delivery_attempts = delivery_attempts + 1,
+        last_attempt_at = COALESCE(p_delivered_at, NOW()),
+        claimed_at = NULL,
+        claim_expires_at = NULL,
+        claim_token = NULL,
+        claim_owner = NULL
+    WHERE id = p_session_id
+      AND notification_status = 'claimed'
+      AND claim_token = p_claim_token;
+
+    GET DIAGNOSTICS v_updated = ROW_COUNT;
+    RETURN v_updated > 0;
+END;
+$$;
+
+
+-- 8. Atomic Record Delivery Retry Function (Token-Guarded)
+CREATE OR REPLACE FUNCTION record_delivery_retry(
+    p_session_id UUID,
+    p_claim_token TEXT,
+    p_failure_reason TEXT,
+    p_next_retry_at TIMESTAMPTZ,
+    p_attempt_at TIMESTAMPTZ
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_updated INTEGER;
+BEGIN
+    UPDATE scheduled_sessions
+    SET notification_status = 'pending',
+        delivery_attempts = delivery_attempts + 1,
+        last_attempt_at = COALESCE(p_attempt_at, NOW()),
+        last_failure_reason = p_failure_reason,
+        last_failure_at = COALESCE(p_attempt_at, NOW()),
+        next_retry_at = p_next_retry_at,
+        claimed_at = NULL,
+        claim_expires_at = NULL,
+        claim_token = NULL,
+        claim_owner = NULL
+    WHERE id = p_session_id
+      AND notification_status = 'claimed'
+      AND claim_token = p_claim_token;
+
+    GET DIAGNOSTICS v_updated = ROW_COUNT;
+    RETURN v_updated > 0;
+END;
+$$;
+
+
+-- 9. Atomic Record Delivery Failure Function (Token-Guarded)
+CREATE OR REPLACE FUNCTION record_delivery_failure(
+    p_session_id UUID,
+    p_claim_token TEXT,
+    p_failure_reason TEXT,
+    p_failed_at TIMESTAMPTZ
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_updated INTEGER;
+BEGIN
+    UPDATE scheduled_sessions
+    SET notification_status = 'failed',
+        delivery_attempts = delivery_attempts + 1,
+        last_attempt_at = COALESCE(p_failed_at, NOW()),
+        last_failure_reason = p_failure_reason,
+        last_failure_at = COALESCE(p_failed_at, NOW()),
+        claimed_at = NULL,
+        claim_expires_at = NULL,
+        claim_token = NULL,
+        claim_owner = NULL
+    WHERE id = p_session_id
+      AND notification_status = 'claimed'
+      AND claim_token = p_claim_token;
+
+    GET DIAGNOSTICS v_updated = ROW_COUNT;
+    RETURN v_updated > 0;
+END;
+$$;
+
+
+

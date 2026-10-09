@@ -2,8 +2,9 @@ from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI, HTTPException, Query, status
 
+from cloud.api.routes.planning import router as planning_router
 from cloud.services.repository import get_reminder_repository
-from cloud.scheduler.worker import get_scheduler_worker
+from cloud.scheduler.worker import get_scheduler_worker, get_session_scheduler_worker
 from cloud.config.settings import cloud_settings
 from shared.enums.reminder import ReminderStatus
 from shared.schemas.reminder import (
@@ -18,13 +19,39 @@ logger = logging.getLogger("cloud.api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Lifecycle manager: starts background scheduler on startup and stops on shutdown."""
-    logger.info("Initializing Cloud Service...")
-    scheduler = get_scheduler_worker()
-    scheduler.start()
+    """Lifecycle manager: starts background schedulers on startup and stops on shutdown."""
+    reminder_scheduler = None
+    session_scheduler = None
+    if cloud_settings.ENABLE_SCHEDULER and cloud_settings.ENVIRONMENT != "test":
+        logger.info("Initializing Cloud Service schedulers...")
+        try:
+            reminder_scheduler = get_scheduler_worker()
+            reminder_scheduler.start()
+        except Exception as e:
+            logger.warning(f"Could not start background reminder scheduler: {e}")
+
+        try:
+            session_scheduler = get_session_scheduler_worker()
+            session_scheduler.start()
+        except Exception as e:
+            logger.warning(f"Could not start background session scheduler: {e}")
+
     yield
-    logger.info("Shutting down Cloud Service...")
-    scheduler.stop()
+
+    if reminder_scheduler:
+        logger.info("Shutting down reminder scheduler...")
+        try:
+            reminder_scheduler.stop()
+        except Exception as e:
+            logger.warning(f"Could not cleanly stop reminder scheduler: {e}")
+
+    if session_scheduler:
+        logger.info("Shutting down session scheduler...")
+        try:
+            session_scheduler.stop()
+        except Exception as e:
+            logger.warning(f"Could not cleanly stop session scheduler: {e}")
+
 
 
 app = FastAPI(
@@ -33,6 +60,10 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+# Register routers
+app.include_router(planning_router)
+
 
 
 @app.get("/health", tags=["Health"])
