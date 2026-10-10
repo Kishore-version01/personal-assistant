@@ -77,6 +77,7 @@ describe('PrivacyPolicyService (Strict Privacy Mode Enforcement)', () => {
     it('always permits local targets regardless of strict mode setting', async () => {
       const decision = await privacyService.enforcePrivacyPolicy({
         target: 'local',
+        isRouterEscalated: false,
       });
 
       expect(decision.allowed).toBe(true);

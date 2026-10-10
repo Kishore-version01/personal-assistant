@@ -59,6 +59,7 @@ export class LocalMemoryRetrievalService {
 
   /**
    * Calculates a relevance score for a memory against query tokens.
+   * Enforces strict threshold to prevent incidental substring leaks.
    */
   private scoreMemory(memory: LocalMemory, queryTokens: string[]): number {
     if (queryTokens.length === 0) return 0;
@@ -69,10 +70,10 @@ export class LocalMemoryRetrievalService {
     for (const qToken of queryTokens) {
       if (contentTokenSet.has(qToken)) {
         matchCount += 2; // Exact word match
-      } else {
-        // Substring / stem match
+      } else if (qToken.length >= 4) {
+        // Substring / stem match only for meaningful words >= 4 chars with common prefix
         for (const cToken of contentTokens) {
-          if (cToken.includes(qToken) || qToken.includes(cToken)) {
+          if (cToken.length >= 4 && (cToken.startsWith(qToken) || qToken.startsWith(cToken))) {
             matchCount += 1;
             break;
           }
@@ -80,7 +81,9 @@ export class LocalMemoryRetrievalService {
       }
     }
 
-    return matchCount;
+    // Minimum relevance threshold: Require at least an exact keyword match
+    // (score >= 2) before any personal memory is considered eligible for retrieval.
+    return matchCount >= 2 ? matchCount : 0;
   }
 
   /**

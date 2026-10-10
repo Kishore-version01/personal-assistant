@@ -42,6 +42,35 @@ describe('LocalMemoryRetrievalService (Privacy-Bounded Local Memory)', () => {
       expect(result.formattedContext).not.toContain('Seattle');
     });
 
+    it('PRIVACY INVARIANT: A mathematics request strictly retrieves mathematics memory and never leaks emotional or family memories', async () => {
+      await memoryRepo.create({
+        memory_type: 'fact',
+        content: 'I am preparing for my mathematics exam.',
+      });
+      await memoryRepo.create({
+        memory_type: 'sensitive',
+        content: 'I have been struggling emotionally.',
+      });
+      await memoryRepo.create({
+        memory_type: 'sensitive',
+        content: 'My family situation is complicated.',
+      });
+
+      const result = await memoryService.retrieveContext(
+        'Can you give me study strategies for my mathematics exam?'
+      );
+
+      // Only the mathematics memory is retrieved
+      expect(result.totalRetrieved).toBe(1);
+      expect(result.entries[0].content).toBe('I am preparing for my mathematics exam.');
+      expect(result.formattedContext).toContain('mathematics exam');
+
+      // The sensitive emotional and family memories are strictly excluded
+      expect(result.formattedContext).not.toContain('struggling emotionally');
+      expect(result.formattedContext).not.toContain('family situation');
+      expect(result.formattedContext).not.toContain('complicated');
+    });
+
     it('returns empty context when no memories match query keywords', async () => {
       await memoryRepo.create({
         memory_type: 'preference',

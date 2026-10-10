@@ -44,12 +44,31 @@ describe('GeminiChatService (Privacy-Gated Gemini Client)', () => {
 
       const result = await geminiService.generateResponse({
         prompt: 'Explain general relativity',
+        isRouterEscalated: true,
       });
 
       expect(result.success).toBe(false);
       expect(result.route).toBe('privacy_blocked');
       expect(result.error).toContain('Strict Privacy Mode is active');
       // Verify zero network calls were made
+      expect((globalThis as any).fetch).not.toHaveBeenCalled();
+    });
+
+    it('SECURITY INVARIANT: Completely aborts without calling fetch when isRouterEscalated is false', async () => {
+      mockedPrivacyPolicy.enforcePrivacyPolicy.mockResolvedValueOnce({
+        allowed: false,
+        strictModeActive: false,
+        reason: 'External AI reasoning denied: Request must have explicit router escalation authorization.',
+      });
+
+      const result = await geminiService.generateResponse({
+        prompt: 'Remind me to study at 7 PM',
+        isRouterEscalated: false, // NOT escalated by router
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.route).toBe('privacy_blocked');
+      expect(result.error).toContain('explicit router escalation');
       expect((globalThis as any).fetch).not.toHaveBeenCalled();
     });
   });
@@ -68,6 +87,7 @@ describe('GeminiChatService (Privacy-Gated Gemini Client)', () => {
 
       const result = await geminiService.generateResponse({
         prompt: 'Hello',
+        isRouterEscalated: true,
       });
 
       expect(result.success).toBe(false);
@@ -107,6 +127,7 @@ describe('GeminiChatService (Privacy-Gated Gemini Client)', () => {
       const result = await geminiService.generateResponse({
         prompt: 'What is photosynthesis?',
         memoryContext: 'Relevant user preferences: prefers simple explanations',
+        isRouterEscalated: true,
       });
 
       expect(result.success).toBe(true);
@@ -140,6 +161,7 @@ describe('GeminiChatService (Privacy-Gated Gemini Client)', () => {
 
       const result = await geminiService.generateResponse({
         prompt: 'Test prompt',
+        isRouterEscalated: true,
       });
 
       expect(result.success).toBe(false);
@@ -166,6 +188,7 @@ describe('GeminiChatService (Privacy-Gated Gemini Client)', () => {
 
       const result = await geminiService.generateResponse({
         prompt: 'Test prompt',
+        isRouterEscalated: true,
       });
 
       expect(result.success).toBe(false);
@@ -190,6 +213,7 @@ describe('GeminiChatService (Privacy-Gated Gemini Client)', () => {
 
       const result = await geminiService.generateResponse({
         prompt: 'Test prompt',
+        isRouterEscalated: true,
       });
 
       expect(result.success).toBe(false);
@@ -215,6 +239,7 @@ describe('GeminiChatService (Privacy-Gated Gemini Client)', () => {
 
       const result = await geminiService.generateResponse({
         prompt: 'Test prompt',
+        isRouterEscalated: true,
       });
 
       expect(result.success).toBe(false);

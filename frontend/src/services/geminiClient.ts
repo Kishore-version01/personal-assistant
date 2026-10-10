@@ -5,7 +5,7 @@ import { privacyPolicyService } from './privacyPolicy';
 export interface GeminiChatRequest {
   prompt: string;
   memoryContext?: string;
-  isRouterEscalated?: boolean;
+  isRouterEscalated: boolean; // MANDATORY: Must explicitly confirm router escalation
   timeoutMs?: number;
 }
 
@@ -15,6 +15,7 @@ export interface GeminiChatResponse {
   error?: string;
   route: 'gemini' | 'privacy_blocked' | 'error';
   statusCode?: number;
+  debugTransmittedPrompt?: string; // Explicitly inspectable for development privacy auditing
 }
 
 /**
@@ -32,10 +33,10 @@ export class GeminiChatService {
    * Sends an inference request to Google Gemini with mandatory privacy policy gating.
    */
   async generateResponse(request: GeminiChatRequest): Promise<GeminiChatResponse> {
-    // 1. Mandatory Application-Level Privacy Enforcement Gate
+    // 1. Mandatory Application-Level Privacy Enforcement Gate (Strict check: must be true)
     const privacyDecision = await privacyPolicyService.enforcePrivacyPolicy({
       target: 'gemini',
-      isRouterEscalated: request.isRouterEscalated ?? true,
+      isRouterEscalated: request.isRouterEscalated === true,
     });
 
     if (!privacyDecision.allowed) {
@@ -134,6 +135,7 @@ export class GeminiChatService {
         route: 'gemini',
         text: generatedText.trim(),
         statusCode: 200,
+        debugTransmittedPrompt: promptText,
       };
     } catch (err) {
       clearTimeout(timeoutId);

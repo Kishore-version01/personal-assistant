@@ -3,7 +3,7 @@ import { AppConfigStore, CONFIG_KEYS } from '../config/storage';
 export interface PrivacyEvaluationRequest {
   target: 'gemini' | 'cloud' | 'local';
   payloadDescription?: string;
-  isRouterEscalated?: boolean;
+  isRouterEscalated: boolean; // MANDATORY: Must explicitly confirm escalation
 }
 
 export interface PrivacyPolicyDecision {
