@@ -91,7 +91,7 @@ export class LocalNotificationScheduler {
 
   public async getAllScheduledOsNotifications(): Promise<any[]> {
     const mod = this.getModule();
-    if (!mod) return [];
+    if (!mod || typeof mod.getAllScheduledNotificationsAsync !== 'function') return [];
     return await mod.getAllScheduledNotificationsAsync();
   }
 
@@ -227,6 +227,53 @@ export class LocalNotificationScheduler {
         reason: 'unsupported_environment',
         error: 'Notification module is unavailable in this environment',
       };
+    }
+
+    // 5b. Pre-scheduling duplicate check:
+    // If SQLite notification_id was missing (e.g. app terminated before SQLite persistence),
+    // enumerate scheduled notifications and match by stable reminderId metadata.
+    // If a matching notification already exists, reuse it rather than creating a duplicate!
+    let existingOsReq: any = null;
+    try {
+      const scheduledRequests = await this.getAllScheduledOsNotifications();
+      for (const req of scheduledRequests) {
+        if (
+          req.content?.data?.reminderId === reminder.id &&
+          req.content?.data?.source === 'personal-ai-assistant'
+        ) {
+          existingOsReq = req;
+          break;
+        }
+      }
+    } catch {
+      // If the OS enumeration fails, outcome is uncertain. Do not speculate and risk duplicate alerts.
+      return {
+        success: false,
+        reminder,
+        reason: 'scheduling_failed',
+        error: 'Uncertain OS notification state: unable to verify whether notification was already scheduled. Safe recovery path required.',
+      };
+    }
+
+    if (existingOsReq) {
+      const reusedId = existingOsReq.identifier;
+      try {
+        const updated = await this.reminderRepo.update(reminder.id, {
+          notification_id: reusedId,
+        });
+        return {
+          success: true,
+          reminder: updated ?? reminder,
+          notificationId: reusedId,
+        };
+      } catch (dbErr) {
+        return {
+          success: false,
+          reminder,
+          reason: 'scheduling_failed',
+          error: `Existing OS notification found (${reusedId}) but failed to update SQLite: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
+        };
+      }
     }
 
     // 6. Schedule with native OS

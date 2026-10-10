@@ -66,6 +66,7 @@ describe('Stage 4.3.3 — Native OS Notification Scheduler', () => {
       }),
       scheduleNotificationAsync: jest.fn().mockResolvedValue('os-notif-uuid-999'),
       cancelScheduledNotificationAsync: jest.fn().mockResolvedValue(undefined),
+      getAllScheduledNotificationsAsync: jest.fn().mockResolvedValue([]),
     };
 
     LocalNotificationScheduler.resetInstanceForTesting();

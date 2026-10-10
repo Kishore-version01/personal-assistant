@@ -260,5 +260,85 @@ npx expo run:android   # or install EAS development build APK
 - **Database Encryption Notice**:
   - The local SQLite database (`assistant_local.db`) is protected by operating system app sandboxing. Application-level database encryption at rest (e.g. SQLCipher) has not been implemented.
 
+---
+
+## 7. Proposal Cards & Human Approval Gate (Phase 4.5)
+
+### Core Architectural Principle: Proposal is NOT Execution
+The assistant rigorously distinguishes between:
+1. **Understanding a request**
+2. **Preparing a proposed action**
+3. **Showing the proposal card to the user**
+4. **Receiving explicit human approval**
+5. **Executing the approved action on-device**
+6. **Confirming the actual execution result**
+
+Generating a proposal, displaying a proposal, navigating away, or restarting the application **never** executes pending proposals. An AI-generated message stating "I have scheduled your reminder" is not evidence of execution; only the `ProposalExecutionService` confirms execution through local persistence and scheduler results.
+
+### Proposal Data Model & SQLite Persistence (`local_proposals`)
+- **Schema Migration 2**: Adds `local_proposals` table to SQLite (`CURRENT_SCHEMA_VERSION = 2`).
+- **Columns**: `id`, `conversation_id`, `message_id`, `proposal_type`, `title`, `description`, `proposed_actions`, `delivery_method`, `feasibility_status`, `warnings`, `status`, `version`, `created_at`, `updated_at`, `approval_timestamp`, `execution_status`, `execution_result`.
+- **Survives restarts**: Pending proposals remain in SQLite across app shutdowns and resumes.
+
+### State Machine & Transitions
+Valid state transitions:
+- `draft` $\to$ `pending_approval`
+- `pending_approval` $\to$ `approved` | `rejected` | `invalidated`
+- `approved` $\to$ `executing` | `pending_approval` (on edit) | `invalidated`
+- `executing` $\to$ `executed` | `failed`
+- `failed` $\to$ `executing` (recovery retry) | `invalidated`
+
+**Terminal states**: `executed`, `rejected`, and `invalidated` cannot be re-executed or re-approved.
+
+### Versioning & Preventing Stale Approvals
+- Proposals carry an integer `version` (starting at 1).
+- Editing safe fields (`title`, `scheduledAt`, `deliveryMethod`, `durationMins`) increments `version = version + 1`, resets status to `pending_approval`, and clears prior `approval_timestamp`.
+- Approval requests check exact `expectedVersion`; stale versions are rejected to prevent approving out-of-date proposals.
+
+### Human Approval Gate & UI (`src/components/ProposalCard.tsx`)
+- Renders proposal details, delivery method (`📱 Local` vs `☁️ Cloud`), feasibility badge, and action buttons.
+- Explicit buttons:
+  - `[Approve]`: Enforces state transitions, version checks, and in-flight mutex locks.
+  - `[Reject]`: Permanently transitions to terminal `rejected` state.
+  - `[Edit]`: Opens inline editor for parameter refinement, bumping the revision.
+  - `[Retry Notification]`: Enables recovering from partial failures.
+
+### Local Execution vs Cloud Delivery Boundary
+- **Local Delivery**: Default mode. Persists reminder via `ReminderRepository` and schedules native OS notification via `LocalNotificationScheduler`.
+  - **Partial Failure Handling**: If local SQLite write succeeds but notification scheduling fails, proposal transitions to `failed` with `execution_status: 'partial_failure'`. The reminder is **not** deleted; recovery can be retried via `retryFailedProposal()`.
+- **Cloud Delivery Boundary**: If cloud delivery is selected and approved, proposal is marked `approved` with `execution_status: 'deferred_to_phase_4_6'`. **Zero network calls are made; remote push registration and cloud commits remain strictly deferred to Phase 4.6.**
+
+---
+
+## 9. Phase 4.5.1 — Proposal Execution Safety Remediation
+
+Phase 4.5.1 remediates confirmed concurrency, crash recovery, and notification retry defects:
+
+1. **Atomic Conditional State Transitions**:
+   - `transitionStatus()` in `ProposalRepository` enforces conditional SQL `UPDATE local_proposals SET ... WHERE id = ? AND status IN (...) AND version = ?`.
+   - Checks `changes === 1`. If `0`, checks latest record to report exact conflict (version mismatch or illegal state). Concurrently claiming the same transition is blocked at the database level.
+2. **Edit-vs-Execution Race Protection**:
+   - `atomicEdit()` conditionally executes `UPDATE local_proposals SET ... WHERE id = ? AND version = ? AND status IN ('pending_approval', 'approved')`.
+   - If execution claimed the proposal first, the edit fails with an atomic state conflict.
+   - If edit won the race, it bumps `version = version + 1`, clears prior approval, and resets status to `pending_approval`. Stale executions on older versions fail with version conflict.
+3. **Startup & Resume Crash Recovery**:
+   - `recoverInterruptedProposals()` runs after SQLite database initialization and OS notification reconciliation on app startup and foreground resume.
+   - Distinguishes:
+     - *Case A (No reminder in SQLite)*: Interrupted before local persistence; transitions proposal to `failed` (`safe to retry or re-approve`).
+     - *Case B (Reminder exists, notification missing)*: If past due, marks reminder missed & proposal partial failure. If future, schedules notification and repairs proposal to `executed`.
+     - *Case C (Reminder and notification both exist)*: Confirms active state and repairs proposal to `executed`.
+     - *Case D (Notification scheduled in OS but SQLite ID missing)*: Matches by stable `reminderId` metadata, repairs SQLite reminder, and marks proposal `executed`.
+     - *Case E (Notification scheduling failed)*: Marks proposal `failed` (`partial_failure`).
+     - *Case F (Uncertain outcome)*: Marks proposal `failed` without speculative re-execution.
+   - Unapproved or rejected proposals are **never** executed during recovery.
+4. **Safe Notification Retries**:
+   - `LocalNotificationScheduler.scheduleReminder()` includes pre-scheduling duplicate check by enumerating OS notifications and matching `data.reminderId`. Reuses existing OS notification identifiers to eliminate duplicate alert risks.
+   - `approveAndExecute()` and `retryFailedProposal()` recognize `already_scheduled` with an active reminder notification ID as successful rather than failing.
+5. **Duplicate Reminder Prevention & Collision Validation (Phase 4.5.3)**:
+   - Checks stable action ID. Reuses a pre-existing reminder only after validating that both `title` and normalized `scheduled_at` match the proposed action exactly.
+   - If either field differs, rejects execution with an explicit collision error and preserves the existing reminder untouched without scheduling additional OS alerts.
+
+
+
 
 

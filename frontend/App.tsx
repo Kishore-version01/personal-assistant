@@ -18,6 +18,7 @@ import { envConfig } from './src/config/env';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { ChatScreen } from './src/screens/ChatScreen';
 import { reminderReconciliationService } from './src/services/reconciliation';
+import { proposalExecutionService } from './src/services/proposalExecutionService';
 
 export default function App() {
   const [currentScreen, setCurrentScreen] = useState<'chat' | 'home' | 'settings'>('chat');
@@ -48,13 +49,22 @@ export default function App() {
       }
     );
 
-    // 3. Trigger initial startup reconciliation asynchronously without blocking render
-    reminderReconciliationService.reconcile().catch(() => {});
+    const runReconciliationAndRecovery = async () => {
+      try {
+        await reminderReconciliationService.reconcile();
+        await proposalExecutionService.recoverInterruptedProposals();
+      } catch {
+        // Safe degraded handling
+      }
+    };
 
-    // 4. Wire AppState listener for foreground resume reconciliation
+    // 3. Trigger initial startup reconciliation & crash recovery
+    runReconciliationAndRecovery();
+
+    // 4. Wire AppState listener for foreground resume reconciliation & crash recovery
     const appStateSubscription = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'active') {
-        reminderReconciliationService.reconcile().catch(() => {});
+        runReconciliationAndRecovery();
       }
     });
 

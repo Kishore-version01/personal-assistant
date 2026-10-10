@@ -11,9 +11,12 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { LocalMessage, LocalConversation } from '../db/types';
+import { LocalMessage, LocalConversation, LocalProposal, DeliveryMethod } from '../db/types';
 import { chatPipelineService } from '../services/chatPipeline';
 import { privacyPolicyService } from '../services/privacyPolicy';
+import { proposalService } from '../services/proposalService';
+import { proposalExecutionService } from '../services/proposalExecutionService';
+import { ProposalCard } from '../components/ProposalCard';
 
 interface ChatScreenProps {
   onOpenSettings: () => void;
@@ -23,6 +26,7 @@ interface ChatScreenProps {
 export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const [conversation, setConversation] = useState<LocalConversation | null>(null);
   const [messages, setMessages] = useState<LocalMessage[]>([]);
+  const [proposals, setProposals] = useState<LocalProposal[]>([]);
   const [inputText, setInputText] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
@@ -46,9 +50,12 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
       const activeConv = await chatPipelineService.getOrCreateDefaultConversation();
       setConversation(activeConv);
 
-      // Load chronological messages
+      // Load chronological messages & active proposals
       const msgs = await chatPipelineService.getMessages(activeConv.id);
       setMessages(msgs);
+
+      const props = await chatPipelineService.getProposals(activeConv.id);
+      setProposals(props);
     } catch (err) {
       setErrorMessage('Failed to load local conversation history from SQLite.');
     } finally {
@@ -68,6 +75,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
       const newConv = await chatPipelineService.createNewConversation();
       setConversation(newConv);
       setMessages([]);
+      setProposals([]);
       setInputText('');
       setErrorMessage(null);
     } catch {
@@ -91,11 +99,12 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     setErrorMessage(null);
 
     try {
-      const result = await chatPipelineService.processMessage(conversation.id, trimmed);
+      const result = await chatPipelineService.processMessage(conversation.id, trimmed, {
+        stageAsProposal: true,
+      });
 
       // Append persisted user & assistant messages
       setMessages((prev) => {
-        // Guard against duplicate insertion
         const existingIds = new Set(prev.map((m) => m.id));
         const toAdd: LocalMessage[] = [];
         if (!existingIds.has(result.userMessage.id)) {
@@ -107,6 +116,14 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
         return [...prev, ...toAdd];
       });
 
+      // If a proposal was generated, stage it in state
+      if (result.proposal) {
+        setProposals((prev) => {
+          const filtered = prev.filter((p) => p.id !== result.proposal!.id);
+          return [...filtered, result.proposal!];
+        });
+      }
+
       // Scroll to bottom
       setTimeout(() => {
         flatListRef.current?.scrollToEnd({ animated: true });
@@ -117,6 +134,85 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     } finally {
       setIsProcessing(false);
       isSubmittingRef.current = false;
+    }
+  };
+
+  // Human Approval Gate: Approve proposal
+  const handleApproveProposal = async (proposalId: string, version: number) => {
+    setIsProcessing(true);
+    setErrorMessage(null);
+    try {
+      const execResult = await proposalExecutionService.approveAndExecute(proposalId, version);
+
+      // Update proposal state
+      setProposals((prev) =>
+        prev.map((p) => (p.id === proposalId ? execResult.proposal : p))
+      );
+
+      // Display truthful execution result in chat
+      if (conversation) {
+        await chatPipelineService.getMessages(conversation.id).then(setMessages);
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Human Approval Gate: Reject proposal
+  const handleRejectProposal = async (proposalId: string, version: number) => {
+    setIsProcessing(true);
+    setErrorMessage(null);
+    try {
+      const rejectedProp = await proposalService.rejectProposal(proposalId, version);
+      setProposals((prev) =>
+        prev.map((p) => (p.id === proposalId ? rejectedProp : p))
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Human Approval Gate: Edit proposal parameters
+  const handleEditProposal = async (
+    proposalId: string,
+    currentVersion: number,
+    edits: {
+      title?: string;
+      scheduledAt?: string;
+      deliveryMethod?: DeliveryMethod;
+    }
+  ) => {
+    setIsProcessing(true);
+    setErrorMessage(null);
+    try {
+      const revised = await proposalService.editProposal(proposalId, currentVersion, edits);
+      setProposals((prev) =>
+        prev.map((p) => (p.id === proposalId ? revised : p))
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Human Approval Gate: Retry partial failure
+  const handleRetryProposal = async (proposalId: string) => {
+    setIsProcessing(true);
+    setErrorMessage(null);
+    try {
+      const retried = await proposalExecutionService.retryFailedProposal(proposalId);
+      setProposals((prev) =>
+        prev.map((p) => (p.id === proposalId ? retried.proposal : p))
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -235,9 +331,17 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                 </View>
               </View>
             }
-            renderItem={({ item }) => {
+            renderItem={({ item, index }) => {
               const isUser = item.role === 'user';
               const badge = getRouteBadge(item.route);
+
+              // Find associated proposal if this is an assistant message
+              const matchedProposal = !isUser
+                ? proposals.find((p) => p.message_id === item.id) ||
+                  (index === messages.length - 1 && proposals.length > 0 && !proposals.find(p => p.message_id)
+                    ? proposals[proposals.length - 1]
+                    : undefined)
+                : undefined;
 
               return (
                 <View
@@ -280,6 +384,17 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                         minute: '2-digit',
                       })}
                     </Text>
+
+                    {matchedProposal && (
+                      <ProposalCard
+                        proposal={matchedProposal}
+                        onApprove={handleApproveProposal}
+                        onReject={handleRejectProposal}
+                        onEdit={handleEditProposal}
+                        onRetry={handleRetryProposal}
+                        isProcessing={isProcessing}
+                      />
+                    )}
                   </View>
                 </View>
               );

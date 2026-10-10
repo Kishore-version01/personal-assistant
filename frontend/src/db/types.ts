@@ -131,3 +131,88 @@ export interface ReminderFilter {
   scheduledBefore?: string; // ISO-8601 UTC
   scheduledAfter?: string; // ISO-8601 UTC
 }
+
+// ---------------------------------------------------------------------------
+// 5. Proposals (Phase 4.5)
+// ---------------------------------------------------------------------------
+
+export type ProposalStatus =
+  | 'draft'
+  | 'pending_approval'
+  | 'approved'
+  | 'executing'
+  | 'executed'
+  | 'rejected'
+  | 'failed'
+  | 'invalidated';
+
+export type ProposalType = 'reminder' | 'schedule';
+export type DeliveryMethod = 'local' | 'cloud';
+export type FeasibilityStatus = 'feasible' | 'infeasible' | 'partial';
+export type ProposalExecutionStatus =
+  | 'none'
+  | 'pending'
+  | 'success'
+  | 'partial_failure'
+  | 'failed'
+  | 'deferred_to_phase_4_6';
+
+export interface ProposedActionItem {
+  id: string; // Stable action identifier
+  action_type: 'create_reminder' | 'create_scheduled_session';
+  title: string;
+  scheduled_at: string; // ISO-8601 UTC
+  duration_mins?: number;
+  delivery_method: DeliveryMethod;
+  recipient?: string | null;
+}
+
+export interface LocalProposal {
+  id: string; // Stable proposal identifier (UUID)
+  conversation_id: string;
+  message_id: string | null;
+  proposal_type: ProposalType;
+  title: string;
+  description: string;
+  proposed_actions: string; // JSON-serialized ProposedActionItem[]
+  delivery_method: DeliveryMethod;
+  feasibility_status: FeasibilityStatus;
+  warnings: string | null; // JSON-serialized string[] or null
+  status: ProposalStatus;
+  version: number;
+  created_at: string; // ISO-8601 UTC
+  updated_at: string; // ISO-8601 UTC
+  approval_timestamp: string | null;
+  execution_status: ProposalExecutionStatus;
+  execution_result: string | null; // Safe diagnostic or result JSON string
+}
+
+export interface CreateProposalInput {
+  id?: string;
+  conversation_id: string;
+  message_id?: string | null;
+  proposal_type: ProposalType;
+  title: string;
+  description: string;
+  proposed_actions: ProposedActionItem[];
+  delivery_method?: DeliveryMethod;
+  feasibility_status?: FeasibilityStatus;
+  warnings?: string[] | null;
+  status?: ProposalStatus;
+  version?: number;
+}
+
+export interface UpdateProposalInput {
+  title?: string;
+  description?: string;
+  proposed_actions?: ProposedActionItem[];
+  delivery_method?: DeliveryMethod;
+  feasibility_status?: FeasibilityStatus;
+  warnings?: string[] | null;
+  status?: ProposalStatus;
+  version?: number;
+  approval_timestamp?: string | null;
+  execution_status?: ProposalExecutionStatus;
+  execution_result?: string | null;
+}
+

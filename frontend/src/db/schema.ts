@@ -1,6 +1,6 @@
 import { ISQLiteDatabase } from './types';
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 export interface Migration {
   version: number;
@@ -79,6 +79,44 @@ export const MIGRATIONS: Migration[] = [
       await db.execAsync(`
         CREATE INDEX IF NOT EXISTS idx_reminders_status_scheduled
           ON local_reminders(status, scheduled_at);
+      `);
+    },
+  },
+  {
+    version: 2,
+    description: 'Add local_proposals table for proposal staging and human approval gate (Phase 4.5)',
+    up: async (db: ISQLiteDatabase) => {
+      await db.execAsync(`
+        CREATE TABLE IF NOT EXISTS local_proposals (
+          id TEXT PRIMARY KEY NOT NULL,
+          conversation_id TEXT NOT NULL,
+          message_id TEXT,
+          proposal_type TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          proposed_actions TEXT NOT NULL,
+          delivery_method TEXT NOT NULL CHECK(delivery_method IN ('local', 'cloud')),
+          feasibility_status TEXT NOT NULL CHECK(feasibility_status IN ('feasible', 'infeasible', 'partial')),
+          warnings TEXT,
+          status TEXT NOT NULL CHECK(status IN ('draft', 'pending_approval', 'approved', 'executing', 'executed', 'rejected', 'failed', 'invalidated')),
+          version INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          approval_timestamp TEXT,
+          execution_status TEXT NOT NULL DEFAULT 'none' CHECK(execution_status IN ('none', 'pending', 'success', 'partial_failure', 'failed', 'deferred_to_phase_4_6')),
+          execution_result TEXT,
+          FOREIGN KEY (conversation_id) REFERENCES local_conversations(id) ON DELETE CASCADE
+        );
+      `);
+
+      await db.execAsync(`
+        CREATE INDEX IF NOT EXISTS idx_proposals_conversation_created
+          ON local_proposals(conversation_id, created_at);
+      `);
+
+      await db.execAsync(`
+        CREATE INDEX IF NOT EXISTS idx_proposals_status
+          ON local_proposals(status);
       `);
     },
   },

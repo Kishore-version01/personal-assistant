@@ -16,6 +16,7 @@ export class InMemorySQLiteDatabase implements ISQLiteDatabase {
     this.tables.set('local_messages', new Map());
     this.tables.set('local_memories', new Map());
     this.tables.set('local_reminders', new Map());
+    this.tables.set('local_proposals', new Map());
   }
 
   public async execAsync(source: string): Promise<void> {
@@ -189,8 +190,8 @@ export class InMemorySQLiteDatabase implements ISQLiteDatabase {
         row[columns[i]] = params[i];
       }
 
-      // Foreign key constraint check for messages -> conversations
-      if (this.foreignKeysEnabled && tName === 'local_messages') {
+      // Foreign key constraint check for messages/proposals -> conversations
+      if (this.foreignKeysEnabled && (tName === 'local_messages' || tName === 'local_proposals')) {
         const convTable = this.tables.get('local_conversations');
         if (!convTable || !convTable.has(row.conversation_id)) {
           throw new Error('FOREIGN KEY constraint failed: conversation does not exist');
@@ -246,13 +247,21 @@ export class InMemorySQLiteDatabase implements ISQLiteDatabase {
           table.delete(id);
           changes++;
 
-          // Foreign key CASCADE enforcement: deleting conversation deletes messages
+          // Foreign key CASCADE enforcement: deleting conversation deletes messages & proposals
           if (this.foreignKeysEnabled && tName === 'local_conversations') {
             const msgTable = this.tables.get('local_messages');
             if (msgTable) {
               for (const [msgId, msg] of Array.from(msgTable.entries())) {
                 if (msg.conversation_id === id) {
                   msgTable.delete(msgId);
+                }
+              }
+            }
+            const propTable = this.tables.get('local_proposals');
+            if (propTable) {
+              for (const [propId, prop] of Array.from(propTable.entries())) {
+                if (prop.conversation_id === id) {
+                  propTable.delete(propId);
                 }
               }
             }
@@ -266,18 +275,26 @@ export class InMemorySQLiteDatabase implements ISQLiteDatabase {
   }
 
   private matchesWhere(row: Record<string, any>, whereClause: string, params: any[]): boolean {
-    const conditions = whereClause.split(/\s+AND\s+/i).map((c) => c.trim());
+    const cleaned = whereClause.replace(/;\s*$/, '').trim();
+    const conditions = cleaned.split(/\s+AND\s+/i).map((c) => c.trim());
     let paramIndex = 0;
-
     for (const condition of conditions) {
-      if (condition === 'id = ?') {
-        if (row.id !== params[paramIndex++]) return false;
-      } else if (condition === 'conversation_id = ?') {
-        if (row.conversation_id !== params[paramIndex++]) return false;
-      } else if (condition === 'memory_type = ?') {
-        if (row.memory_type !== params[paramIndex++]) return false;
-      } else if (condition === 'status = ?') {
-        if (row.status !== params[paramIndex++]) return false;
+      if (/^status\s+IN\s*\(/i.test(condition)) {
+        const inMatch = condition.match(/^status\s+IN\s*\((.+?)\)/i);
+        if (inMatch) {
+          const parts = inMatch[1].split(',').map((p) => p.trim());
+          const allowed = parts.map((p) => {
+            if (p === '?') {
+              return params[paramIndex++];
+            }
+            return p.replace(/^['"]|['"]$/g, '');
+          });
+          if (!allowed.includes(row.status)) return false;
+        }
+      } else if (condition === 'notification_id IS NOT NULL') {
+        if (row.notification_id == null) return false;
+      } else if (condition === 'notification_id IS NULL') {
+        if (row.notification_id != null) return false;
       } else if (condition === 'scheduled_at <= ?') {
         if (!(row.scheduled_at <= params[paramIndex++])) return false;
       } else if (condition === 'scheduled_at > ?') {
@@ -286,12 +303,18 @@ export class InMemorySQLiteDatabase implements ISQLiteDatabase {
         if (!(row.scheduled_at < params[paramIndex++])) return false;
       } else if (condition === 'scheduled_at >= ?') {
         if (!(row.scheduled_at >= params[paramIndex++])) return false;
-      } else if (condition === 'notification_id = ?') {
-        if (row.notification_id !== params[paramIndex++]) return false;
-      } else if (condition === 'notification_id IS NOT NULL') {
-        if (row.notification_id == null) return false;
-      } else if (condition === 'notification_id IS NULL') {
-        if (row.notification_id != null) return false;
+      } else {
+        const eqMatch = condition.match(/^(\w+)\s*=\s*\?$/);
+        if (eqMatch) {
+          const col = eqMatch[1];
+          if (row[col] !== params[paramIndex++]) return false;
+        } else {
+          const litMatch = condition.match(/^(\w+)\s*=\s*'([^']*)'$/);
+          if (litMatch) {
+            const col = litMatch[1];
+            if (row[col] !== litMatch[2]) return false;
+          }
+        }
       }
     }
     return true;

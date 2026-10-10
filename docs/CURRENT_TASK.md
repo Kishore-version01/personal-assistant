@@ -35,9 +35,14 @@ Build the cross-platform mobile client application that allows users to chat wit
 - [x] Phase 4.1: Expo Scaffolding & Native Infrastructure (`frontend/` - Expo TypeScript, `SecureCredentialStore`, `NotificationService`, 32 unit tests passing)
 - [x] Phase 4.2: Secure Credentials & Settings Interface (`frontend/src/screens/SettingsScreen.tsx`, `frontend/src/services/connection.ts`, `AppConfigStore`, Gemini & Cloud Health connection tests, 68 frontend unit tests, 789 backend tests passing)
 - [x] Phase 4.3 (Stages 4.3.1–4.3.5): Local SQLite Persistence, Reminder Engine, Native OS Notification Scheduler, App-Wake Reconciliation & E2E Integration (`frontend/src/db/`, `frontend/src/services/localScheduler.ts`, `frontend/src/services/reconciliation.ts`, `frontend/src/__tests__/integration.test.ts`, 153 frontend unit & integration tests, 789 backend tests passing)
-- [x] Phase 4.4: Chat Interface, Local Memory Retrieval & Strict Privacy Enforcement (`frontend/src/screens/ChatScreen.tsx`, `frontend/src/services/deterministicRouter.ts`, `frontend/src/services/memoryRetrieval.ts`, `frontend/src/services/privacyPolicy.ts`, `frontend/src/services/geminiClient.ts`, `frontend/src/services/chatPipeline.ts`, 197 frontend unit & integration tests, 789 backend tests passing)
+- [x] Phase 4.4: Chat Interface, Local Memory Retrieval & Strict Privacy Enforcement (`frontend/src/screens/ChatScreen.tsx`, `frontend/src/services/deterministicRouter.ts`, `frontend/src/services/memoryRetrieval.ts`, `frontend/src/services/privacyPolicy.ts`, `frontend/src/services/geminiClient.ts`, `frontend/src/services/chatPipeline.ts`, 199 frontend unit & integration tests, 789 backend tests passing)
+- [x] Phase 4.5: Proposal Cards & Human Approval Gate (`frontend/src/components/ProposalCard.tsx`, `frontend/src/db/repositories/proposalRepository.ts`, `frontend/src/services/proposalService.ts`, `frontend/src/services/proposalExecutionService.ts`, `frontend/src/screens/ChatScreen.tsx`, Schema Migration 2 `local_proposals`, 213 frontend unit & integration tests, 789 backend tests passing)
+- [x] Phase 4.5.1: Proposal Execution Safety Remediation (Atomic conditional state transitions in SQLite, edit-vs-execution race elimination via `atomicEdit`, startup crash recovery `recoverInterruptedProposals`, safe notification retries distinguishing `already_scheduled`, pre-scheduling duplicate check via metadata enumeration, 225 frontend unit & integration tests, 789 backend tests passing)
+- [x] Phase 4.5.2: Read-Only Verification of Phase 4.5.1 (PASS WITH CAVEATS, identified parameter collision defect)
+- [x] Phase 4.5.3: Reminder Collision Validation Fix (Verified both title and normalized scheduled_at match before reusing pre-existing reminders, 228 frontend unit & integration tests, 789 backend tests passing)
 
-## Next Immediate Step: Phase 4.4 Complete (HARD STOP)
-- Phase 4.4 is fully complete and verified.
-- Awaiting user authorization before commencing Phase 4.5 (Proposal Cards & Human Approval Gate).
+## Next Immediate Step: Phase 4.5.3 Complete (HARD STOP)
+- Phase 4.5.3 is fully complete and verified.
+- Do NOT begin Phase 4.6 (Cloud Commit REST Client) automatically.
+- Awaiting user review and authorization.
 

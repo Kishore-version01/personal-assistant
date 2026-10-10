@@ -1,15 +1,23 @@
 import { MessageRepository } from '../db/repositories/messageRepository';
 import { ConversationRepository } from '../db/repositories/conversationRepository';
-import { LocalMessage, LocalConversation } from '../db/types';
-import { deterministicRouter, DeterministicRouter } from './deterministicRouter';
+import { ProposalRepository } from '../db/repositories/proposalRepository';
+import { LocalMessage, LocalConversation, LocalProposal } from '../db/types';
+import { deterministicRouter, DeterministicRouter, parseReminderIntent } from './deterministicRouter';
 import { privacyPolicyService, PrivacyPolicyService } from './privacyPolicy';
 import { localMemoryRetrievalService, LocalMemoryRetrievalService } from './memoryRetrieval';
 import { geminiChatService, GeminiChatService } from './geminiClient';
+import { proposalService, ProposalService } from './proposalService';
+
+export interface ProcessMessageOptions {
+  stageAsProposal?: boolean;
+  referenceTime?: Date;
+}
 
 export interface ChatPipelineResult {
   userMessage: LocalMessage;
   assistantMessage: LocalMessage;
   route: 'deterministic' | 'gemini' | 'local' | 'gemini_error';
+  proposal?: LocalProposal;
 }
 
 export class ChatPipelineService {
@@ -19,7 +27,9 @@ export class ChatPipelineService {
     private router: DeterministicRouter = deterministicRouter,
     private privacyPolicy: PrivacyPolicyService = privacyPolicyService,
     private memoryRetriever: LocalMemoryRetrievalService = localMemoryRetrievalService,
-    private geminiClient: GeminiChatService = geminiChatService
+    private geminiClient: GeminiChatService = geminiChatService,
+    private proposalRepo: ProposalRepository = new ProposalRepository(),
+    private proposalSvc: ProposalService = proposalService
   ) {}
 
   /**
@@ -52,19 +62,40 @@ export class ChatPipelineService {
   }
 
   /**
+   * Retrieves proposals associated with a conversation.
+   */
+  async getProposals(conversationId: string): Promise<LocalProposal[]> {
+    return await this.proposalRepo.listByConversation(conversationId);
+  }
+
+  /**
+   * Retrieves a single proposal by ID.
+   */
+  async getProposalById(id: string): Promise<LocalProposal | null> {
+    return await this.proposalRepo.getById(id);
+  }
+
+  /**
    * Processes a user chat message through the deterministic-first, privacy-enforced pipeline.
    *
    * LIFECYCLE:
    * 1. Validate input text.
    * 2. Persist user message in SQLite.
-   * 3. Evaluate deterministic router on-device.
+   * 3. Evaluate deterministic router / proposal staging on-device:
+   *    - If stageAsProposal is requested and message is a reminder intent:
+   *      stages a LocalProposal in 'pending_approval' state WITHOUT executing it.
+   *    - Otherwise evaluates deterministic router directly.
    * 4. If handled deterministically -> persist and return local result (0 network calls).
    * 5. If external reasoning needed -> evaluate Strict Privacy Mode:
    *    - If ON -> return privacy limitation response (0 network calls).
    *    - If OFF -> retrieve minimal relevant memory -> call Gemini with bounded context.
    * 6. Persist assistant message in SQLite and return.
    */
-  async processMessage(conversationId: string, text: string): Promise<ChatPipelineResult> {
+  async processMessage(
+    conversationId: string,
+    text: string,
+    options?: ProcessMessageOptions
+  ): Promise<ChatPipelineResult> {
     const trimmed = text.trim();
     if (!trimmed) {
       throw new Error('Message content cannot be empty.');
@@ -87,8 +118,56 @@ export class ChatPipelineService {
       route: null,
     });
 
-    // 3. Stage 1: Deterministic Router First
-    const routerResult = await this.router.routeAndExecute(trimmed);
+    // 3. Stage 1: Proposal Gating & Deterministic Router
+    if (options?.stageAsProposal) {
+      const reminderIntent = parseReminderIntent(trimmed, options.referenceTime);
+      if (reminderIntent) {
+        // Prepare proposed action in pending_approval state — DO NOT EXECUTE
+        const proposal = await this.proposalSvc.createReminderProposal({
+          conversationId: conversation.id,
+          title: reminderIntent.title,
+          scheduledAt: reminderIntent.targetDate,
+          referenceTime: options.referenceTime,
+        });
+
+        const timeStr = reminderIntent.targetDate.toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+
+        const assistantMessage = await this.messageRepo.create({
+          conversation_id: conversation.id,
+          role: 'assistant',
+          content: `I've prepared a proposal to remind you to "${reminderIntent.title}" at ${timeStr}. Please review the proposal card and approve below.`,
+          route: 'deterministic',
+        });
+
+        // Link proposal with assistant message
+        const updatedProposal = await this.proposalRepo.update(proposal.id, {
+          // Keep updated
+        });
+        if (updatedProposal) {
+          await this.proposalRepo.transitionStatus(
+            proposal.id,
+            'pending_approval',
+            'pending_approval',
+            proposal.version,
+            { message_id: assistantMessage.id }
+          ).catch(() => {});
+        }
+
+        const freshProp = (await this.proposalRepo.getById(proposal.id)) ?? proposal;
+
+        return {
+          userMessage,
+          assistantMessage,
+          route: 'deterministic',
+          proposal: freshProp,
+        };
+      }
+    }
+
+    const routerResult = await this.router.routeAndExecute(trimmed, options?.referenceTime);
 
     if (routerResult.handled) {
       const assistantMessage = await this.messageRepo.create({
@@ -104,6 +183,7 @@ export class ChatPipelineService {
         route: 'deterministic',
       };
     }
+
 
     // 4. Stage 2: Privacy Policy Evaluation before External AI Escalation
     const isStrictActive = await this.privacyPolicy.isStrictPrivacyModeEnabled();

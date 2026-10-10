@@ -6,3 +6,4 @@ export * from './repositories/conversationRepository';
 export * from './repositories/messageRepository';
 export * from './repositories/memoryRepository';
 export * from './repositories/reminderRepository';
+export * from './repositories/proposalRepository';

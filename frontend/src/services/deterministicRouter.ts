@@ -106,6 +106,51 @@ export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date
   return result;
 }
 
+export interface ParsedReminderIntent {
+  title: string;
+  targetDate: Date;
+}
+
+export function parseReminderIntent(
+  text: string,
+  referenceTime: Date = new Date()
+): ParsedReminderIntent | null {
+  let createTitle: string | null = null;
+  let createTimePart: string | null = null;
+
+  const fullCreateMatch = text.match(
+    /^\s*(?:please\s+)?remind\s+me(?:\s+to)?\s+(.+?)\s+(?:at|in|tomorrow\s+at)\s+(.+)$/i
+  );
+
+  if (fullCreateMatch) {
+    createTitle = fullCreateMatch[1].trim();
+    createTimePart = fullCreateMatch[2].trim();
+  } else {
+    const simpleCreateMatch = text.match(/^\s*(?:please\s+)?remind\s+me(?:\s+to)?\s+(.+)$/i);
+    if (
+      simpleCreateMatch &&
+      !REMINDER_LIST_REGEX.test(text) &&
+      !REMINDER_CANCEL_REGEX.test(text)
+    ) {
+      createTitle = simpleCreateMatch[1].trim();
+    }
+  }
+
+  if (!createTitle) {
+    return null;
+  }
+
+  let targetDate: Date | null = null;
+  if (createTimePart) {
+    targetDate = parseTargetTime(createTimePart, referenceTime);
+  }
+  if (!targetDate) {
+    targetDate = new Date(referenceTime.getTime() + 60 * 60 * 1000);
+  }
+
+  return { title: createTitle, targetDate };
+}
+
 /**
  * Lightweight, client-side deterministic router.
  * Evaluates intents strictly on-device before any AI provider is considered.
@@ -236,35 +281,9 @@ export class DeterministicRouter {
     }
 
     // --- 4. Create Reminder ---
-    let createTitle: string | null = null;
-    let createTimePart: string | null = null;
-
-    const fullCreateMatch = text.match(
-      /^\s*(?:please\s+)?remind\s+me(?:\s+to)?\s+(.+?)\s+(?:at|in|tomorrow\s+at)\s+(.+)$/i
-    );
-
-    if (fullCreateMatch) {
-      createTitle = fullCreateMatch[1].trim();
-      createTimePart = fullCreateMatch[2].trim();
-    } else {
-      const simpleCreateMatch = text.match(/^\s*(?:please\s+)?remind\s+me(?:\s+to)?\s+(.+)$/i);
-      if (
-        simpleCreateMatch &&
-        !REMINDER_LIST_REGEX.test(text) &&
-        !REMINDER_CANCEL_REGEX.test(text)
-      ) {
-        createTitle = simpleCreateMatch[1].trim();
-      }
-    }
-
-    if (createTitle) {
-      let targetDate: Date | null = null;
-      if (createTimePart) {
-        targetDate = parseTargetTime(createTimePart, referenceTime);
-      }
-      if (!targetDate) {
-        targetDate = new Date(referenceTime.getTime() + 60 * 60 * 1000);
-      }
+    const parsedReminder = parseReminderIntent(text, referenceTime);
+    if (parsedReminder) {
+      const { title: createTitle, targetDate } = parsedReminder;
 
       try {
         const reminder = await this.reminderRepo.create({
