@@ -1,0 +1,556 @@
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+import {
+  StyleSheet,
+  Text,
+  View,
+  TextInput,
+  TouchableOpacity,
+  FlatList,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { LocalMessage, LocalConversation } from '../db/types';
+import { chatPipelineService } from '../services/chatPipeline';
+import { privacyPolicyService } from '../services/privacyPolicy';
+
+interface ChatScreenProps {
+  onOpenSettings: () => void;
+  onOpenDiagnostics?: () => void;
+}
+
+export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
+  const [conversation, setConversation] = useState<LocalConversation | null>(null);
+  const [messages, setMessages] = useState<LocalMessage[]>([]);
+  const [inputText, setInputText] = useState('');
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(true);
+  const [strictPrivacyActive, setStrictPrivacyActive] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const flatListRef = useRef<FlatList>(null);
+  const isSubmittingRef = useRef(false);
+
+  // Load conversation and messages on mount or resume
+  const loadConversationData = useCallback(async () => {
+    try {
+      setIsLoadingHistory(true);
+      setErrorMessage(null);
+
+      // Check current privacy status
+      const isStrict = await privacyPolicyService.isStrictPrivacyModeEnabled();
+      setStrictPrivacyActive(isStrict);
+
+      // Get or create active conversation
+      const activeConv = await chatPipelineService.getOrCreateDefaultConversation();
+      setConversation(activeConv);
+
+      // Load chronological messages
+      const msgs = await chatPipelineService.getMessages(activeConv.id);
+      setMessages(msgs);
+    } catch (err) {
+      setErrorMessage('Failed to load local conversation history from SQLite.');
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadConversationData();
+  }, [loadConversationData]);
+
+  // Handle starting a new conversation
+  const handleNewConversation = async () => {
+    if (isProcessing) return;
+    try {
+      setIsLoadingHistory(true);
+      const newConv = await chatPipelineService.createNewConversation();
+      setConversation(newConv);
+      setMessages([]);
+      setInputText('');
+      setErrorMessage(null);
+    } catch {
+      setErrorMessage('Could not create new conversation in local database.');
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  // Handle sending a message
+  const handleSend = async () => {
+    const trimmed = inputText.trim();
+    if (!trimmed || isProcessing || isSubmittingRef.current || !conversation) {
+      return;
+    }
+
+    // Lock against duplicate submission
+    isSubmittingRef.current = true;
+    setIsProcessing(true);
+    setInputText('');
+    setErrorMessage(null);
+
+    try {
+      const result = await chatPipelineService.processMessage(conversation.id, trimmed);
+
+      // Append persisted user & assistant messages
+      setMessages((prev) => {
+        // Guard against duplicate insertion
+        const existingIds = new Set(prev.map((m) => m.id));
+        const toAdd: LocalMessage[] = [];
+        if (!existingIds.has(result.userMessage.id)) {
+          toAdd.push(result.userMessage);
+        }
+        if (!existingIds.has(result.assistantMessage.id)) {
+          toAdd.push(result.assistantMessage);
+        }
+        return [...prev, ...toAdd];
+      });
+
+      // Scroll to bottom
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: true });
+      }, 100);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unknown error processing request';
+      setErrorMessage(`Request failed: ${msg}`);
+    } finally {
+      setIsProcessing(false);
+      isSubmittingRef.current = false;
+    }
+  };
+
+  const getRouteBadge = (route: string | null | undefined) => {
+    if (!route) return null;
+    if (route === 'deterministic') {
+      return {
+        label: 'Local / Deterministic',
+        color: '#15803D',
+        bg: '#DCFCE7',
+      };
+    }
+    if (route === 'gemini') {
+      return {
+        label: 'Gemini / External',
+        color: '#7C3AED',
+        bg: '#EDE9FE',
+      };
+    }
+    if (route === 'local') {
+      return {
+        label: 'Local / Privacy Blocked',
+        color: '#D97706',
+        bg: '#FEF3C7',
+      };
+    }
+    if (route === 'gemini_error') {
+      return {
+        label: 'External Error',
+        color: '#DC2626',
+        bg: '#FEE2E2',
+      };
+    }
+    return {
+      label: route,
+      color: '#475569',
+      bg: '#F1F5F9',
+    };
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <KeyboardAvoidingView
+        style={styles.keyboardContainer}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        {/* Header Bar */}
+        <View style={styles.header}>
+          <View style={styles.headerTitleRow}>
+            <View>
+              <Text style={styles.title}>Personal AI Assistant</Text>
+              <TouchableOpacity
+                style={[
+                  styles.privacyPill,
+                  strictPrivacyActive ? styles.privacyPillActive : styles.privacyPillInactive,
+                ]}
+                onPress={onOpenSettings}
+              >
+                <Text
+                  style={[
+                    styles.privacyPillText,
+                    strictPrivacyActive ? styles.privacyTextActive : styles.privacyTextInactive,
+                  ]}
+                >
+                  {strictPrivacyActive ? '🛡️ Strict Privacy ON' : '🌐 External AI Allowed'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.headerButtons}>
+              <TouchableOpacity
+                style={styles.headerIconButton}
+                onPress={handleNewConversation}
+                disabled={isProcessing}
+              >
+                <Text style={styles.headerButtonText}>+ New</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.headerIconButton} onPress={onOpenSettings}>
+                <Text style={styles.headerButtonText}>⚙️ Settings</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+
+        {/* Global Error Banner */}
+        {errorMessage && (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorBannerText}>{errorMessage}</Text>
+          </View>
+        )}
+
+        {/* Message List */}
+        {isLoadingHistory ? (
+          <View style={styles.centered}>
+            <ActivityIndicator size="large" color="#2563EB" />
+            <Text style={styles.loadingText}>Loading local conversation...</Text>
+          </View>
+        ) : (
+          <FlatList
+            ref={flatListRef}
+            data={messages}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={styles.messageList}
+            onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
+            ListEmptyComponent={
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyStateTitle}>Welcome to your local AI Assistant</Text>
+                <Text style={styles.emptyStateSubtitle}>
+                  Try a command or question:
+                </Text>
+                <View style={styles.examplePills}>
+                  <Text style={styles.exampleText}>• "Remind me to study at 7 PM"</Text>
+                  <Text style={styles.exampleText}>• "Remind me to call mom in 30 minutes"</Text>
+                  <Text style={styles.exampleText}>• "Show my reminders"</Text>
+                  <Text style={styles.exampleText}>• "Remember that I like black coffee"</Text>
+                  <Text style={styles.exampleText}>• "What do you remember?"</Text>
+                </View>
+              </View>
+            }
+            renderItem={({ item }) => {
+              const isUser = item.role === 'user';
+              const badge = getRouteBadge(item.route);
+
+              return (
+                <View
+                  style={[
+                    styles.messageRow,
+                    isUser ? styles.messageRowUser : styles.messageRowAssistant,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.bubble,
+                      isUser ? styles.bubbleUser : styles.bubbleAssistant,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.bubbleText,
+                        isUser ? styles.bubbleTextUser : styles.bubbleTextAssistant,
+                      ]}
+                    >
+                      {item.content}
+                    </Text>
+
+                    {!isUser && badge && (
+                      <View style={[styles.routeBadge, { backgroundColor: badge.bg }]}>
+                        <Text style={[styles.routeBadgeText, { color: badge.color }]}>
+                          {badge.label}
+                        </Text>
+                      </View>
+                    )}
+
+                    <Text
+                      style={[
+                        styles.timestamp,
+                        isUser ? styles.timestampUser : styles.timestampAssistant,
+                      ]}
+                    >
+                      {new Date(item.created_at).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </Text>
+                  </View>
+                </View>
+              );
+            }}
+          />
+        )}
+
+        {/* Processing Indicator */}
+        {isProcessing && (
+          <View style={styles.processingRow}>
+            <ActivityIndicator size="small" color="#2563EB" />
+            <Text style={styles.processingText}>Processing locally...</Text>
+          </View>
+        )}
+
+        {/* Input Bar */}
+        <View style={styles.inputContainer}>
+          <TextInput
+            style={styles.textInput}
+            placeholder="Type a reminder or message..."
+            placeholderTextColor="#94A3B8"
+            value={inputText}
+            onChangeText={setInputText}
+            editable={!isProcessing}
+            multiline
+            maxLength={1000}
+          />
+          <TouchableOpacity
+            style={[
+              styles.sendButton,
+              (isProcessing || inputText.trim().length === 0) && styles.sendButtonDisabled,
+            ]}
+            onPress={handleSend}
+            disabled={isProcessing || inputText.trim().length === 0}
+          >
+            {isProcessing ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.sendButtonText}>Send</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+  },
+  keyboardContainer: {
+    flex: 1,
+  },
+  header: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  headerTitleRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  title: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  privacyPill: {
+    marginTop: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 12,
+    alignSelf: 'flex-start',
+  },
+  privacyPillActive: {
+    backgroundColor: '#DCFCE7',
+  },
+  privacyPillInactive: {
+    backgroundColor: '#FEF3C7',
+  },
+  privacyPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  privacyTextActive: {
+    color: '#15803D',
+  },
+  privacyTextInactive: {
+    color: '#B45309',
+  },
+  headerButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  headerIconButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  headerButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  errorBanner: {
+    backgroundColor: '#FEE2E2',
+    padding: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#FCA5A5',
+  },
+  errorBannerText: {
+    fontSize: 12,
+    color: '#B91C1C',
+    textAlign: 'center',
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 14,
+    color: '#64748B',
+  },
+  messageList: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  emptyState: {
+    alignItems: 'center',
+    marginTop: 40,
+    paddingHorizontal: 20,
+  },
+  emptyStateTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#1E293B',
+    marginBottom: 6,
+  },
+  emptyStateSubtitle: {
+    fontSize: 13,
+    color: '#64748B',
+    marginBottom: 16,
+  },
+  examplePills: {
+    backgroundColor: '#FFFFFF',
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 8,
+    width: '100%',
+  },
+  exampleText: {
+    fontSize: 13,
+    color: '#475569',
+  },
+  messageRow: {
+    marginVertical: 4,
+    flexDirection: 'row',
+  },
+  messageRowUser: {
+    justifyContent: 'flex-end',
+  },
+  messageRowAssistant: {
+    justifyContent: 'flex-start',
+  },
+  bubble: {
+    maxWidth: '82%',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 16,
+  },
+  bubbleUser: {
+    backgroundColor: '#2563EB',
+    borderBottomRightRadius: 4,
+  },
+  bubbleAssistant: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderBottomLeftRadius: 4,
+  },
+  bubbleText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  bubbleTextUser: {
+    color: '#FFFFFF',
+  },
+  bubbleTextAssistant: {
+    color: '#0F172A',
+  },
+  routeBadge: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  routeBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  timestamp: {
+    fontSize: 10,
+    marginTop: 4,
+    alignSelf: 'flex-end',
+  },
+  timestampUser: {
+    color: '#BFDBFE',
+  },
+  timestampAssistant: {
+    color: '#94A3B8',
+  },
+  processingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    gap: 8,
+  },
+  processingText: {
+    fontSize: 12,
+    color: '#64748B',
+  },
+  inputContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    alignItems: 'center',
+    gap: 8,
+  },
+  textInput: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    fontSize: 14,
+    maxHeight: 100,
+    color: '#0F172A',
+  },
+  sendButton: {
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  sendButtonDisabled: {
+    backgroundColor: '#93C5FD',
+  },
+  sendButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+});

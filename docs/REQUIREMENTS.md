@@ -24,24 +24,34 @@
 * Actions requiring confirmation shall be held in a pending state until explicitly approved.
 * `create_reminder` shall execute directly once validated if permitted at the `EXECUTE` level.
 
-### FR-6: Cloud API & Supabase Persistence
-* The cloud service shall expose REST endpoints to manage reminders (`POST /api/v1/reminders`, `GET /api/v1/reminders`).
-* Reminders shall be persisted in a Supabase PostgreSQL table with attributes: `id`, `title`, `scheduled_at`, `status`, `created_at`.
+### FR-6: Cloud API & Operational Persistence
+* The cloud service shall expose REST endpoints to manage operational scheduled sessions (`POST /api/v1/plans/commit`, device registration).
+* The cloud database (Supabase) shall store strictly operational scheduling metadata (`action_plans`, `scheduled_sessions`, `accounts`, `devices`).
+* The cloud database shall **never** store personal memories, conversation logs, or private notes.
 
 ### FR-7: Always-On Independent Scheduler
 * The cloud scheduler shall operate continuously and independently of whether the local AI agent is online or offline.
-* The scheduler shall periodically check for due reminders (`scheduled_at <= NOW()` and `status = 'pending'`).
+* The scheduler shall periodically check for due sessions using atomic row locking (`FOR UPDATE SKIP LOCKED`) and tokenized leases.
 
-### FR-8: Notification Delivery
-* When a reminder becomes due, the scheduler shall trigger the notification dispatcher.
-* The notification dispatcher shall emit the reminder alert and update its status in Supabase to `completed`.
+### FR-8: Notification Delivery & Channel Separation
+* **Mode A (Local Notifications - Default):** Reminders shall schedule directly with the on-device OS notification manager.
+* **Mode B (Cloud Push Notifications - Opt-in):** Authorized cloud schedules shall dispatch generic notification copy (`"Personal Reminder Due"`) via the Expo push gateway to registered account devices.
+* Mutual exclusion shall be enforced so reminders do not trigger duplicate alerts.
 
 ### FR-9: Local Agent Lifecycle Independence
-* The local AI process must be able to shut down or terminate immediately after receiving confirmation of reminder creation.
-* The cloud scheduler must still fire the reminder at the scheduled time.
+* The local AI process must be able to shut down or terminate immediately after scheduling actions.
+* Scheduled notifications (local or cloud) must fire reliably when due.
 
 ### FR-10: Model Stress Testing Framework
-* A dedicated test harness shall be provided to evaluate candidate local models on tool-call accuracy, latency, memory usage, and instruction compliance.
+* A dedicated test harness shall evaluate candidate local models on tool-call accuracy, latency, memory usage, and instruction compliance.
+
+### FR-11: Local-First Authoritative Storage
+* The client device shall maintain an encrypted local SQLite database as the authoritative store for conversations, personal memories, and local reminder state.
+* Keys shall be stored in platform secure storage (`Expo.SecureStore`).
+
+### FR-12: Strict Privacy Mode & AI Credential Isolation
+* Gemini API keys shall reside exclusively in on-device secure storage and communicate directly with Google's API, never passing through the project's cloud backend.
+* The client shall provide a "Strict Privacy Mode" toggle that completely disables external network AI transmission.
 
 ---
 

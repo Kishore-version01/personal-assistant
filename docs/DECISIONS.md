@@ -8,11 +8,11 @@
 
 ---
 
-## ADR-002: Supabase as the Primary Persistent Database
-* **Status:** Accepted
-* **Context:** The system needs a shared, reliable persistence layer for reminders, future persistent memories, and sync. Local SQLite files on OneDrive risk file lock conflicts and cannot be accessed easily by a cloud scheduler on Railway.
-* **Decision:** Use Supabase (PostgreSQL) as the authoritative shared database. Local components may cache state, but Supabase is the source of truth.
-* **Consequences:** Eliminates cloud-to-local file sync problems, provides instant PostgreSQL features, row-level security, and future real-time event subscriptions.
+## ADR-002: Supabase for Operational Cloud Persistence (Superseded in Scope by ADR-007)
+* **Status:** Modified / Scoped by ADR-007
+* **Context:** The system needs a shared, reliable persistence layer for cloud scheduling, atomic worker leases, and remote notification dispatching.
+* **Decision:** Use Supabase (PostgreSQL) strictly for **operational cloud execution** (action plans, scheduled sessions, claim leases, device tokens). As established in ADR-007, personal memories and conversations are stored exclusively on the user's device.
+* **Consequences:** Eliminates cloud storage of personal memories. Retains robust PostgreSQL features, atomic RPC locks (`FOR UPDATE SKIP LOCKED`), and lease management for explicitly authorized cloud background jobs.
 
 ---
 
@@ -48,3 +48,16 @@
 * **Context:** Running 8B–12B models purely on a 16 GB machine with integrated graphics relies heavily on CPU inference, which can introduce noticeable response latency (5–15s) and memory pressure. Meanwhile, the Google AI Studio Gemini API offers a free tier (e.g. 15 RPM, 1,500 RPD for Gemini Flash) with near-instant responses (<1s) and zero local memory consumption.
 * **Decision:** Add `GeminiProvider` to the existing `LLMProvider` abstraction layer. Users can toggle between `MODEL_PROVIDER=gemini` (fast, free cloud reasoning) and `MODEL_PROVIDER=ollama` (100% private, local offline execution) via configuration.
 * **Consequences:** Preserves the core architecture unchanged (request router, schema validation, permissions, Supabase persistence, cloud scheduler). Deterministic operations continue to bypass the LLM, preserving the user's free API quota. Offline privacy remains fully supported as a first-class configuration option.
+
+---
+
+## ADR-007: Local-First Personal Data Authority and Cloud Data Minimization
+* **Status:** Accepted
+* **Context:** The original prototype treated Supabase as the source of truth for all persistent state, including personal memories and conversations. Storing personal life data in the cloud creates privacy risks, cloud vendor dependency, and breaks full offline utility.
+* **Decision:** Establish a strict Local-First Personal Data principle:
+  1. **Personal data and memories belong to the user and remain exclusively on the user's device.** The local database (SQLite with SecureStore encryption key) is the authoritative store for memories, conversation history, personal preferences, and reminders.
+  2. **The cloud is not a repository of the user's personal life.** Cloud persistence (Supabase) is strictly operational, storing only explicitly authorized cloud delivery workloads (`action_plans`, `scheduled_sessions`), account/device routing associations (`accounts`, `devices`), and atomic lease/retry states. The cloud database must never store memories, conversation histories, or private notes.
+  3. **Local Notifications by Default (Mode A):** Ordinary reminders schedule directly with the on-device operating system notification daemon. Cloud delivery (Mode B) is strictly opt-in and mutually exclusive to prevent duplicate alerts.
+  4. **Notification Content Privacy:** Cloud-assisted reminders receive generic, privacy-preserving notification copy (`"Personal Reminder Due"`); detailed private context stays on the phone.
+  5. **Direct External AI Calls:** When Gemini is optionally used, the API key remains in on-device SecureStore and calls Google REST endpoints directly; the key is never sent to the project's cloud backend.
+* **Consequences:** Guarantees full offline functionality and complete data ownership for the user. Eliminates the cloud `memories` table. Preserves existing cloud atomic lease claiming and notification dispatch while decoupling them from personal life data.

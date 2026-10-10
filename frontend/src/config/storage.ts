@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /**
  * Stable storage keys for on-device credentials and tokens.
@@ -100,6 +101,70 @@ export class SecureCredentialStore {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown native storage error';
       return { success: false, error: `Failed to delete secure credential: ${message}` };
+    }
+  }
+}
+
+/**
+ * Storage keys for non-sensitive application settings.
+ */
+export const CONFIG_KEYS = {
+  CLOUD_API_BASE_URL: 'pa_config_cloud_api_base_url',
+  STRICT_PRIVACY_MODE: 'pa_config_strict_privacy_mode',
+} as const;
+
+export type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
+
+/**
+ * Storage for non-secret, general application configuration preferences.
+ * Uses AsyncStorage.
+ *
+ * CRITICAL SECURITY ARCHITECTURE RULE:
+ * NEVER store credentials (Gemini API Key, Cloud API Key, Push Tokens) here!
+ * All secrets MUST be stored exclusively in SecureCredentialStore.
+ */
+export class AppConfigStore {
+  /**
+   * Retrieves a non-secret configuration value.
+   */
+  static async getItem(key: string): Promise<string | null> {
+    if (!key || typeof key !== 'string' || key.trim().length === 0) {
+      return null;
+    }
+    try {
+      return await AsyncStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Stores a non-secret configuration value.
+   */
+  static async setItem(key: string, value: string): Promise<boolean> {
+    if (!key || typeof key !== 'string' || key.trim().length === 0) {
+      return false;
+    }
+    try {
+      await AsyncStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Deletes a non-secret configuration value.
+   */
+  static async deleteItem(key: string): Promise<boolean> {
+    if (!key || typeof key !== 'string' || key.trim().length === 0) {
+      return false;
+    }
+    try {
+      await AsyncStorage.removeItem(key);
+      return true;
+    } catch {
+      return false;
     }
   }
 }

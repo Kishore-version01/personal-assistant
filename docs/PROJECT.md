@@ -8,17 +8,17 @@ The assistant combines a **local AI model** with **always-on cloud services** so
 
 ### Core Idea
 
-> **Local AI for intelligence. Cloud services for persistence and availability.**
+> **Personal data and memories belong to the user and remain on the user's device. The cloud exists to provide necessary services, manage account/device associations, and deliver explicitly authorized notifications—not to become a repository of the user's personal life.**
 
 The assistant should be able to:
 
 * Understand natural-language requests
-* Reason about them
+* Reason about them locally
 * Use controlled tools
-* Remember relevant information
+* Remember relevant personal information exclusively on-device
 * Perform approved actions
-* Schedule actions for the future
-* Continue operating when the local AI is offline
+* Schedule actions locally by default, or via cloud services when explicitly requested
+* Continue operating basic reminders even when offline
 
 ---
 
@@ -26,18 +26,16 @@ The assistant should be able to:
 
 ### Must Have
 
-* Run the primary LLM locally.
-* Support multiple candidate local LLMs through a common abstraction.
-* Provide a conversational AI interface.
-* Support tool/function calling.
-* Support persistent tasks and reminders.
-* Run scheduled/background services independently of the local AI.
-* Use **Supabase** as the shared cloud database.
-* Store persistent user data and memories.
+* Run local AI inference and reasoning on the user's device.
+* Provide an authoritative on-device store (SQLite with secure key storage) for memories, conversations, and reminders.
+* Support replaceable AI providers (local models like Gemma or direct client calls to Gemini) through an abstraction.
+* Provide a conversational AI interface with strict privacy controls.
+* Support tool/function calling with application-level validation and permissions.
+* Schedule native OS local notifications by default (zero cloud transfer).
+* Support optional cloud-assisted background scheduling for explicitly authorized sessions.
+* Use **Supabase** strictly for operational execution (schedules, claim leases, device tokens), never as a personal memory repository.
 * Validate and permission-check AI actions before execution.
-* Keep the LLM replaceable through an abstraction layer.
 * Keep local and cloud responsibilities physically separated in the repository.
-* Stress-test candidate local models before selecting the production model.
 
 ### Future Goals
 
@@ -324,63 +322,48 @@ This allows tools to evolve without changing the agent architecture.
 ---
 
 ## 8. Memory Architecture
-
-Conversation history and persistent memory are separate concepts.
+ 
+Conversation history and persistent memory are personal to the user and remain on-device.
 
 ### Conversation History
 
-Short/medium-term context required to continue a conversation.
+Short/medium-term context required to continue a conversation. Stored in local SQLite database on the user's device. Never uploaded to the cloud backend.
 
 ### Persistent Memory
 
-Information intentionally retained because it is useful across conversations.
+Information intentionally retained because it is useful across conversations:
 
-Examples:
-
-* User preferences
-* Long-term goals
-* Projects
-* Important people
-* Recurring commitments
-* Decisions
-* Useful personal context
+* User preferences and habits
+* Long-term academic and personal goals
+* Important relationships and commitments
+* Decisions and behavioral context
 
 ### Memory Location
 
-**Supabase is the source of truth for persistent memory.**
-
-The local agent may maintain a local cache of relevant memories for performance and offline operation, but the cloud database remains the authoritative persistent store.
+**The local device (SQLite) is the authoritative source of truth for personal memory.**
 
 ```text
-                  SUPABASE
-               Source of Truth
-                     │
-          ┌──────────┴──────────┐
-          │                     │
-          ▼                     ▼
-     Cloud Services       Local Agent
-                               │
-                         Local Memory
-                            Cache
+               USER DEVICE
+        ┌─────────────────────────┐
+        │       Local SQLite      │
+        │    (Encrypted via       │
+        │     SecureStore Key)    │
+        │  • Conversations        │
+        │  • Memories             │
+        │  • User Preferences     │
+        │  • Reminders (Mode A)   │
+        └────────────┬────────────┘
+                     │ Local retrieval
+                     ▼
+             Local Reasoning Loop
 ```
 
-The local agent should not require a network connection for every inference.
+The cloud database must **never** become the source of truth for personal memories.
 
-When synchronization is available:
-
-```text
-Local memory changes
-        ↓
-Sync
-        ↓
-Supabase
-        ↓
-Updated persistent state
-```
-
-Conflict resolution and offline synchronization rules will be defined in `ARCHITECTURE.md`.
-
-A vector database is **not required initially**.
+* No automatic cloud synchronization, backup, or replication of personal memories or conversation history.
+* The local agent retrieves relevant memories locally to construct context before reasoning.
+* If Gemini is used, only the selected relevant context is transmitted directly to Google's API, never to the project's cloud backend.
+* Any future cloud backup must be explicitly designed, opt-in, and governed by a separate privacy decision.
 
 ---
 
@@ -612,21 +595,23 @@ The local LLM can be completely offline when the reminder fires.
 ---
 
 ## 13. Cloud Database
+ 
+**Supabase is strictly the operational execution store, not a personal memory database.**
 
-**Supabase is the project's primary persistent database.**
+It will store operational metadata required for authorized cloud services:
 
-It will initially store concepts such as:
+* Accounts and device registrations
+* Device push tokens (sensitive operational credentials)
+* Approved action plans committed for cloud execution (`action_plans`)
+* Scheduled execution sessions (`scheduled_sessions`)
+* Scheduler leases, claim tokens, and retry metadata
+* Delivery receipts and sanitized outcomes
 
-* Users
-* Conversations
-* Messages
-* Memories
-* Tasks
-* Reminders
-* Pending actions
-* Tool calls
-* Settings
-* Synchronization metadata
+The cloud database must **never** store:
+
+* Personal memories or profiles
+* Full conversation histories
+* Private notes or unapproved action proposals
 
 Supabase provides the shared persistence layer required by the local/cloud architecture.
 

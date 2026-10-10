@@ -1,0 +1,405 @@
+import { LocalReminder } from '../db/types';
+import { ReminderRepository } from '../db/repositories/reminderRepository';
+import { getNotificationsModule } from './notifications';
+import { getRuntimeCapabilities } from '../config/capabilities';
+
+export type NotificationsModule = typeof import('expo-notifications');
+
+export interface PermissionStatusResult {
+  granted: boolean;
+  status: 'granted' | 'denied' | 'undetermined' | 'unsupported_environment';
+  canAskAgain: boolean;
+}
+
+export type ScheduleReminderResult =
+  | { success: true; reminder: LocalReminder; notificationId: string }
+  | {
+      success: false;
+      reminder?: LocalReminder;
+      reason:
+        | 'permission_denied'
+        | 'unsupported_environment'
+        | 'past_due'
+        | 'inactive_reminder'
+        | 'already_scheduled'
+        | 'scheduling_failed'
+        | 'not_found';
+      error?: string;
+    };
+
+export type CancelReminderNotificationResult =
+  | { success: true; reminder: LocalReminder }
+  | { success: false; error: string };
+
+/**
+ * Service managing local OS notification scheduling for personal reminders.
+ *
+ * ARCHITECTURAL INVARIANTS:
+ * 1. Mode A Local Delivery: Reminders are scheduled directly with the device's native OS.
+ *    No cloud account, Supabase connection, Gemini API key, or internet connection is required.
+ * 2. Decoupled Identifiers: The application-level stable reminder ID is kept independent of
+ *    the OS-generated notification ID (which is stored in local_reminders.notification_id).
+ * 3. Notification Metadata: The stable reminder ID is stored inside notification `data` payload
+ *    ({ reminderId: reminder.id, source: 'personal-ai-assistant' }).
+ * 4. Partial Failure Protection: If OS scheduling succeeds but writing notification_id to SQLite
+ *    fails, the OS notification is immediately cancelled to prevent orphaned duplicate alerts.
+ * 5. Past-Due Handling: Reminders scheduled in the past are never scheduled as immediate OS alerts.
+ * 6. Non-Destructive Permissions: If permissions are denied, the reminder record is preserved safely.
+ */
+export class LocalNotificationScheduler {
+  private static instance: LocalNotificationScheduler | null = null;
+  private customNotificationsModule: NotificationsModule | null = null;
+  private permissionRequestedOnce: boolean = false;
+
+  constructor(private reminderRepo: ReminderRepository = new ReminderRepository()) {}
+
+  public static getInstance(): LocalNotificationScheduler {
+    if (!LocalNotificationScheduler.instance) {
+      LocalNotificationScheduler.instance = new LocalNotificationScheduler();
+    }
+    return LocalNotificationScheduler.instance;
+  }
+
+  /**
+   * Dependency injection hook for test doubles and mocks.
+   */
+  public setCustomNotificationsModule(mod: NotificationsModule | null): void {
+    this.customNotificationsModule = mod;
+  }
+
+  /**
+   * Resets singleton and state for test isolation.
+   */
+  public static resetInstanceForTesting(): void {
+    LocalNotificationScheduler.instance = null;
+  }
+
+  public getNotificationsModuleInstance(): NotificationsModule | null {
+    return this.getModule();
+  }
+
+  public async cancelOsNotification(osNotificationId: string): Promise<boolean> {
+    const mod = this.getModule();
+    if (!mod) return false;
+    try {
+      await mod.cancelScheduledNotificationAsync(osNotificationId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async getAllScheduledOsNotifications(): Promise<any[]> {
+    const mod = this.getModule();
+    if (!mod) return [];
+    return await mod.getAllScheduledNotificationsAsync();
+  }
+
+  private getModule(): NotificationsModule | null {
+    if (this.customNotificationsModule) {
+      return this.customNotificationsModule;
+    }
+    return getNotificationsModule();
+  }
+
+  /**
+   * Checks or requests local notification permissions from the OS.
+   * Does not repeatedly prompt the user if they previously denied permission.
+   */
+  public async ensurePermissions(): Promise<PermissionStatusResult> {
+    const caps = getRuntimeCapabilities();
+    if (caps.isAndroidExpoGo) {
+      return {
+        granted: false,
+        status: 'unsupported_environment',
+        canAskAgain: false,
+      };
+    }
+
+    const mod = this.getModule();
+    if (!mod) {
+      return {
+        granted: false,
+        status: 'unsupported_environment',
+        canAskAgain: false,
+      };
+    }
+
+    try {
+      const current = await mod.getPermissionsAsync();
+      if (current.granted || current.status === 'granted') {
+        return {
+          granted: true,
+          status: 'granted',
+          canAskAgain: Boolean(current.canAskAgain),
+        };
+      }
+
+      // If undetermined and we haven't asked yet, request once
+      if (current.canAskAgain && !this.permissionRequestedOnce) {
+        this.permissionRequestedOnce = true;
+        const requested = await mod.requestPermissionsAsync();
+        return {
+          granted: requested.granted || requested.status === 'granted',
+          status: requested.status as any,
+          canAskAgain: Boolean(requested.canAskAgain),
+        };
+      }
+
+      return {
+        granted: false,
+        status: current.status as any,
+        canAskAgain: Boolean(current.canAskAgain),
+      };
+    } catch (err) {
+      return {
+        granted: false,
+        status: 'denied',
+        canAskAgain: false,
+      };
+    }
+  }
+
+  /**
+   * Schedules a local OS notification for an active reminder.
+   */
+  public async scheduleReminder(reminderId: string): Promise<ScheduleReminderResult> {
+    if (!reminderId || reminderId.trim().length === 0) {
+      return { success: false, reason: 'not_found', error: 'Reminder ID is required' };
+    }
+
+    // 1. Fetch reminder from local SQLite database
+    const reminder = await this.reminderRepo.getById(reminderId.trim());
+    if (!reminder) {
+      return { success: false, reason: 'not_found', error: `Reminder '${reminderId}' not found` };
+    }
+
+    // 2. Reject scheduling for inactive reminders (completed, cancelled, missed)
+    if (reminder.status !== 'active') {
+      return {
+        success: false,
+        reminder,
+        reason: 'inactive_reminder',
+        error: `Cannot schedule inactive reminder with status: '${reminder.status}'`,
+      };
+    }
+
+    // 3. Reject scheduling if already scheduled with an active notification_id
+    if (reminder.notification_id && reminder.notification_id.trim().length > 0) {
+      return {
+        success: false,
+        reminder,
+        reason: 'already_scheduled',
+        error: `Reminder is already scheduled with notification ID: '${reminder.notification_id}'`,
+      };
+    }
+
+    // 4. Past-Due Policy: Expired reminders must NOT be scheduled as immediate alerts
+    const scheduledTime = new Date(reminder.scheduled_at).getTime();
+    if (isNaN(scheduledTime) || scheduledTime <= Date.now()) {
+      return {
+        success: false,
+        reminder,
+        reason: 'past_due',
+        error: `Cannot schedule past-due reminder: scheduled at ${reminder.scheduled_at}`,
+      };
+    }
+
+    // 5. Ensure notification permissions are granted
+    const perm = await this.ensurePermissions();
+    if (!perm.granted) {
+      return {
+        success: false,
+        reminder,
+        reason: perm.status === 'unsupported_environment' ? 'unsupported_environment' : 'permission_denied',
+        error:
+          perm.status === 'unsupported_environment'
+            ? 'Local notifications are not supported in Expo Go on Android. Use a development build.'
+            : 'Notification permission is denied by the user.',
+      };
+    }
+
+    const mod = this.getModule();
+    if (!mod) {
+      return {
+        success: false,
+        reminder,
+        reason: 'unsupported_environment',
+        error: 'Notification module is unavailable in this environment',
+      };
+    }
+
+    // 6. Schedule with native OS
+    let osNotificationId: string;
+    try {
+      osNotificationId = await mod.scheduleNotificationAsync({
+        content: {
+          title: reminder.title,
+          body: reminder.body ?? undefined,
+          data: {
+            reminderId: reminder.id,
+            source: 'personal-ai-assistant',
+          },
+          sound: true,
+        },
+        trigger: {
+          type: 'date' as any,
+          date: new Date(reminder.scheduled_at),
+        },
+      });
+    } catch (scheduleErr) {
+      return {
+        success: false,
+        reminder,
+        reason: 'scheduling_failed',
+        error: `Native scheduling failed: ${scheduleErr instanceof Error ? scheduleErr.message : String(scheduleErr)}`,
+      };
+    }
+
+    // 7. Persist returned notification_id to SQLite with PARTIAL-FAILURE RECOVERY
+    try {
+      const updated = await this.reminderRepo.update(reminder.id, {
+        notification_id: osNotificationId,
+      });
+
+      if (!updated) {
+        throw new Error('Database update returned null');
+      }
+
+      return {
+        success: true,
+        reminder: updated,
+        notificationId: osNotificationId,
+      };
+    } catch (dbErr) {
+      // PARTIAL FAILURE RECOVERY:
+      // OS scheduling succeeded, but persisting the notification ID to SQLite failed.
+      // Cancel the OS notification immediately to prevent an orphaned or duplicate alert!
+      let rollbackSucceeded = false;
+      try {
+        await mod.cancelScheduledNotificationAsync(osNotificationId);
+        rollbackSucceeded = true;
+      } catch {
+        // Rollback attempt failed
+      }
+
+      return {
+        success: false,
+        reminder,
+        reason: 'scheduling_failed',
+        error: rollbackSucceeded
+          ? `Failed to persist notification ID to SQLite: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}. OS notification was rolled back.`
+          : `CRITICAL: Failed to persist notification ID to SQLite AND OS notification rollback failed (${osNotificationId}). OS notification may still fire.`,
+      };
+    }
+  }
+
+  /**
+   * Cancels a reminder and its pending OS notification.
+   */
+  public async cancelReminder(reminderId: string): Promise<CancelReminderNotificationResult> {
+    if (!reminderId || reminderId.trim().length === 0) {
+      return { success: false, error: 'Reminder ID is required' };
+    }
+
+    const reminder = await this.reminderRepo.getById(reminderId.trim());
+    if (!reminder) {
+      return { success: false, error: `Reminder '${reminderId}' not found` };
+    }
+
+    // Cancel pending OS notification if one was registered
+    if (reminder.notification_id) {
+      const mod = this.getModule();
+      if (!mod) {
+        return {
+          success: false,
+          error: 'Cannot cancel OS notification: notification module unavailable in this environment',
+        };
+      }
+      try {
+        await mod.cancelScheduledNotificationAsync(reminder.notification_id);
+      } catch (osErr) {
+        // CRITICAL INTEGRATION INVARIANT:
+        // If OS cancellation fails, do NOT clear notification_id as if it succeeded!
+        // Preserve state so later reconciliation can observe and retry cancellation.
+        return {
+          success: false,
+          error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
+        };
+      }
+    }
+
+    // Transition SQLite reminder to cancelled and clear notification_id
+    try {
+      const updated = await this.reminderRepo.update(reminder.id, {
+        status: 'cancelled',
+        notification_id: null,
+      });
+
+      if (!updated) {
+        return { success: false, error: 'Failed to update reminder in database' };
+      }
+
+      return { success: true, reminder: updated };
+    } catch (dbErr) {
+      return {
+        success: false,
+        error: `OS notification was cancelled, but failed to update reminder in database: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
+      };
+    }
+  }
+
+  /**
+   * Completes a reminder and cancels its pending OS notification.
+   */
+  public async completeReminder(reminderId: string): Promise<CancelReminderNotificationResult> {
+    if (!reminderId || reminderId.trim().length === 0) {
+      return { success: false, error: 'Reminder ID is required' };
+    }
+
+    const reminder = await this.reminderRepo.getById(reminderId.trim());
+    if (!reminder) {
+      return { success: false, error: `Reminder '${reminderId}' not found` };
+    }
+
+    // Cancel pending OS notification if one was registered
+    if (reminder.notification_id) {
+      const mod = this.getModule();
+      if (!mod) {
+        return {
+          success: false,
+          error: 'Cannot cancel OS notification: notification module unavailable in this environment',
+        };
+      }
+      try {
+        await mod.cancelScheduledNotificationAsync(reminder.notification_id);
+      } catch (osErr) {
+        return {
+          success: false,
+          error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
+        };
+      }
+    }
+
+    // Transition SQLite reminder to completed and clear notification_id
+    try {
+      const updated = await this.reminderRepo.update(reminder.id, {
+        status: 'completed',
+        notification_id: null,
+      });
+
+      if (!updated) {
+        return { success: false, error: 'Failed to update reminder in database' };
+      }
+
+      return { success: true, reminder: updated };
+    } catch (dbErr) {
+      return {
+        success: false,
+        error: `OS notification was cancelled, but failed to update reminder in database: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
+      };
+    }
+  }
+}
+
+export const localNotificationScheduler = LocalNotificationScheduler.getInstance();

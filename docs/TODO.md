@@ -96,18 +96,38 @@
 ---
 
 ## Phase 4: Frontend UI (Mobile App / React Native & Expo) (Active Focus)
-> **Goal:** Build the cross-platform mobile app that executes local reasoning, safely stores the user's Gemini key, and receives native push notifications.
+> **Goal:** Build the cross-platform mobile app that executes local reasoning, safely stores credentials, persists memories locally, and delivers native notifications.
 
-### Phase 4.1: Mobile Application Scaffolding
-- [ ] React Native / Expo project setup
-- [ ] Safe local storage for personal Google AI Studio Gemini API key (`expo-secure-store`)
-- [ ] Native push notification token registration (`expo-notifications`)
+### Phase 4.1: Mobile Application Scaffolding (Completed)
+- [x] React Native / Expo project setup with TypeScript (`frontend/`)
+- [x] Safe local storage for credentials via `Expo.SecureStore` (`frontend/src/config/storage.ts`)
+- [x] Native push notification token registration with SDK 53+ guards (`frontend/src/services/notifications.ts`)
+- [x] 32 unit tests passing
 
-### Phase 4.2: Mobile UI & Conversational Interface
-- [ ] Chat screen with voice/text input and real-time execution indicator pills (Deterministic vs. AI)
-- [ ] Interactive Schedule Proposal card with One-Tap "Approve / Reject" buttons
-- [ ] Calendar Timeline view showing scheduled sessions and tasks
+### Phase 4.2: Secure Credentials & Settings Interface (Completed)
+- [x] Settings screen for Gemini API key, Cloud API key, and Cloud URL (`frontend/src/screens/SettingsScreen.tsx`)
+- [x] Direct connectivity verification for Gemini and Cloud Health (`frontend/src/services/connection.ts`)
+- [x] Runtime configuration store (`AppConfigStore`)
+- [x] 68 frontend unit tests and 789 backend tests passing
 
-### Phase 4.3: Cloud Client & Push Delivery Connection
-- [ ] Client HTTP service connecting local approval to Cloud API (`POST /api/v1/plans/commit`)
-- [ ] Live notification reception on device lock screen
+### Phase 4.3: Local SQLite Persistence & Native OS Scheduling Engine (Next)
+- [ ] Local SQLite database setup via `expo-sqlite` with SecureStore encryption key
+- [ ] Schema for `local_conversations`, `local_messages`, `local_memories`, and `local_reminders`
+- [ ] Native OS local notification scheduler (`Mode A: Local`) via `expo-notifications`
+- [ ] App-wake reconciliation service to resynchronize scheduled OS notifications
+
+### Phase 4.4: Conversational Chat Interface & Strict Privacy Mode
+- [ ] Conversational chat screen with real-time execution pills (*"Deterministic"*, *"Gemini / External"*)
+- [ ] Local memory retrieval from SQLite into reasoning context
+- [ ] Deterministic request router wiring (0ms, zero-cost local reminder handling)
+- [ ] Direct Gemini inference integration with "Strict Privacy Mode" toggle
+
+### Phase 4.5: Schedule Proposal Card & Human Approval Flow
+- [ ] Interactive Schedule Proposal card with visual breakdown and explanations
+- [ ] Human approval gate ("Approve" / "Reject")
+- [ ] Delivery channel selector (Default: Local OS; Opt-in: Cloud) with mutual exclusion enforcement
+
+### Phase 4.6: Cloud Commit Client & Server-Resolved Push Routing
+- [ ] Device registration service (`POST /api/v1/devices/register`)
+- [ ] Cloud commit client (`POST /api/v1/plans/commit`) sending generic notification copy
+- [ ] Server-resolved recipient dispatching and receipt polling

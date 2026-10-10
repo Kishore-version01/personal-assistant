@@ -1,0 +1,174 @@
+// Mocks for React Native and Expo in Node Jest
+jest.mock('react-native', () => ({
+  Platform: { OS: 'ios', select: (obj: any) => obj.ios || obj.default },
+  AppState: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+}));
+jest.mock('expo', () => ({
+  isRunningInExpoGo: () => false,
+}));
+jest.mock('expo-device', () => ({
+  isDevice: true,
+}));
+jest.mock('expo-constants', () => ({
+  default: { executionEnvironment: 'bare' },
+  ExecutionEnvironment: { Bare: 'bare', Standalone: 'standalone', StoreClient: 'storeClient' },
+}));
+
+import { DeterministicRouter, parseTargetTime } from '../services/deterministicRouter';
+import { ReminderRepository } from '../db/repositories/reminderRepository';
+import { MemoryRepository } from '../db/repositories/memoryRepository';
+import { LocalNotificationScheduler } from '../services/localScheduler';
+import { InMemorySQLiteDatabase } from '../db/inMemoryDatabase';
+import { runMigrations } from '../db/schema';
+
+describe('DeterministicRouter (Client-Side Deterministic-First Engine)', () => {
+  let db: InMemorySQLiteDatabase;
+  let reminderRepo: ReminderRepository;
+  let memoryRepo: MemoryRepository;
+  let mockScheduler: any;
+  let router: DeterministicRouter;
+
+  const fixedNow = new Date('2026-10-10T12:00:00Z');
+
+  beforeEach(async () => {
+    db = new InMemorySQLiteDatabase();
+    await runMigrations(db);
+    reminderRepo = new ReminderRepository(async () => db);
+    memoryRepo = new MemoryRepository(async () => db);
+    mockScheduler = {
+      scheduleReminder: jest.fn().mockResolvedValue({ success: true, osNotificationId: 'os-notif-123' }),
+      cancelReminder: jest.fn().mockResolvedValue({ success: true }),
+    };
+    router = new DeterministicRouter({
+      reminderRepo,
+      memoryRepo,
+      scheduler: mockScheduler,
+    });
+  });
+
+  describe('parseTargetTime utility', () => {
+    it('parses relative duration in minutes correctly', () => {
+      const parsed = parseTargetTime('in 30 minutes', fixedNow);
+      expect(parsed).not.toBeNull();
+      expect(parsed?.getTime()).toBe(fixedNow.getTime() + 30 * 60 * 1000);
+    });
+
+    it('parses relative duration in hours correctly', () => {
+      const parsed = parseTargetTime('in 2 hours', fixedNow);
+      expect(parsed).not.toBeNull();
+      expect(parsed?.getTime()).toBe(fixedNow.getTime() + 2 * 60 * 60 * 1000);
+    });
+
+    it('parses clock time with AM/PM', () => {
+      const parsed = parseTargetTime('at 7 PM', fixedNow);
+      expect(parsed).not.toBeNull();
+      expect(parsed?.getHours()).toBe(19);
+      expect(parsed?.getMinutes()).toBe(0);
+    });
+
+    it('parses tomorrow with clock time', () => {
+      const parsed = parseTargetTime('tomorrow at 10 AM', fixedNow);
+      expect(parsed).not.toBeNull();
+      expect(parsed?.getDate()).toBe(fixedNow.getDate() + 1);
+      expect(parsed?.getHours()).toBe(10);
+    });
+  });
+
+  describe('Reminder Intent Execution', () => {
+    it('creates reminder and schedules notification locally without calling external AI', async () => {
+      const result = await router.routeAndExecute('Remind me to study mathematics at 7 PM', fixedNow);
+
+      expect(result.handled).toBe(true);
+      expect(result.route).toBe('deterministic');
+      expect(result.action).toBe('create_reminder');
+      expect(result.response).toContain('study mathematics');
+
+      // Verify persisted in SQLite
+      const active = await reminderRepo.getActiveReminders();
+      expect(active.length).toBe(1);
+      expect(active[0].title).toBe('study mathematics');
+    });
+
+    it('lists active reminders locally', async () => {
+      await reminderRepo.create({
+        title: 'Walk the dog',
+        scheduled_at: new Date('2026-10-10T15:00:00Z').toISOString(),
+      });
+
+      const result = await router.routeAndExecute('Show my reminders', fixedNow);
+
+      expect(result.handled).toBe(true);
+      expect(result.route).toBe('deterministic');
+      expect(result.action).toBe('list_reminders');
+      expect(result.response).toContain('Walk the dog');
+    });
+
+    it('cancels reminder by title locally', async () => {
+      const rem = await reminderRepo.create({
+        title: 'Call dentist',
+        scheduled_at: new Date('2026-10-10T16:00:00Z').toISOString(),
+      });
+
+      const result = await router.routeAndExecute('Cancel reminder Call dentist', fixedNow);
+
+      expect(result.handled).toBe(true);
+      expect(result.route).toBe('deterministic');
+      expect(result.action).toBe('cancel_reminder');
+      expect(result.response).toContain('Cancelled reminder');
+
+      // Verify cancelled in repo
+      const fetched = await reminderRepo.getById(rem.id);
+      expect(fetched?.status).toBe('cancelled');
+    });
+  });
+
+  describe('Local Memory Intent Execution', () => {
+    it('saves fact to local memory deterministically', async () => {
+      const result = await router.routeAndExecute('Remember that my sister lives in London', fixedNow);
+
+      expect(result.handled).toBe(true);
+      expect(result.route).toBe('deterministic');
+      expect(result.action).toBe('create_memory');
+      expect(result.response).toContain('my sister lives in London');
+
+      const memories = await memoryRepo.list();
+      expect(memories.length).toBe(1);
+      expect(memories[0].content).toBe('my sister lives in London');
+    });
+
+    it('lists memories deterministically', async () => {
+      await memoryRepo.create({
+        memory_type: 'fact',
+        content: 'I prefer morning workouts.',
+      });
+
+      const result = await router.routeAndExecute('What do you remember?', fixedNow);
+
+      expect(result.handled).toBe(true);
+      expect(result.route).toBe('deterministic');
+      expect(result.action).toBe('list_memories');
+      expect(result.response).toContain('I prefer morning workouts');
+    });
+  });
+
+  describe('Help and Unsupported Queries', () => {
+    it('answers help query deterministically without external calls', async () => {
+      const result = await router.routeAndExecute('Help', fixedNow);
+
+      expect(result.handled).toBe(true);
+      expect(result.route).toBe('deterministic');
+      expect(result.action).toBe('help');
+      expect(result.response).toContain('local-first');
+    });
+
+    it('escalates unsupported complex questions to external AI route', async () => {
+      const result = await router.routeAndExecute(
+        'Explain the architectural differences between React Native and Flutter',
+        fixedNow
+      );
+
+      expect(result.handled).toBe(false);
+      expect(result.route).toBe('escalate_to_ai');
+    });
+  });
+});

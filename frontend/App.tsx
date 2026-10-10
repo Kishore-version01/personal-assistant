@@ -4,18 +4,23 @@ import {
   Text,
   View,
   TouchableOpacity,
-  SafeAreaView,
   ActivityIndicator,
   ScrollView,
+  AppState,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import {
   notificationService,
   NotificationRegistrationResult,
 } from './src/services/notifications';
 import { envConfig } from './src/config/env';
+import { SettingsScreen } from './src/screens/SettingsScreen';
+import { ChatScreen } from './src/screens/ChatScreen';
+import { reminderReconciliationService } from './src/services/reconciliation';
 
 export default function App() {
+  const [currentScreen, setCurrentScreen] = useState<'chat' | 'home' | 'settings'>('chat');
   const [registration, setRegistration] = useState<NotificationRegistrationResult>(() =>
     notificationService.getStatus()
   );
@@ -43,10 +48,21 @@ export default function App() {
       }
     );
 
-    // 3. Clean up listeners on unmount
+    // 3. Trigger initial startup reconciliation asynchronously without blocking render
+    reminderReconciliationService.reconcile().catch(() => {});
+
+    // 4. Wire AppState listener for foreground resume reconciliation
+    const appStateSubscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        reminderReconciliationService.reconcile().catch(() => {});
+      }
+    });
+
+    // 5. Clean up listeners on unmount
     return () => {
       unsubscribeReceived();
       unsubscribeResponse();
+      appStateSubscription.remove();
     };
   }, []);
 
@@ -75,107 +91,153 @@ export default function App() {
     }
   };
 
+  if (currentScreen === 'settings') {
+    return (
+      <SafeAreaProvider>
+        <StatusBar style="dark" />
+        <SettingsScreen
+          onBack={() => {
+            setCurrentScreen('chat');
+            setRegistration(notificationService.getStatus());
+          }}
+        />
+      </SafeAreaProvider>
+    );
+  }
+
+  if (currentScreen === 'chat') {
+    return (
+      <SafeAreaProvider>
+        <StatusBar style="dark" />
+        <ChatScreen
+          onOpenSettings={() => setCurrentScreen('settings')}
+          onOpenDiagnostics={() => setCurrentScreen('home')}
+        />
+      </SafeAreaProvider>
+    );
+  }
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={styles.container}>
-        <View style={styles.header}>
-          <Text style={styles.appTitle}>Personal AI Assistant</Text>
-          <Text style={styles.subtitle}>
-            Local reasoning engine with cloud-backed persistence & scheduling
-          </Text>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Native Infrastructure</Text>
-          <Text style={styles.cardDescription}>
-            Phase 4.1 establishes on-device secure credential storage and native notification
-            registration lifecycle.
-          </Text>
-
-          <View style={styles.metaRow}>
-            <Text style={styles.metaLabel}>Environment:</Text>
-            <Text style={styles.metaValue}>{envConfig.environment}</Text>
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar style="dark" />
+        <ScrollView contentContainerStyle={styles.container}>
+          <View style={styles.header}>
+            <View style={styles.headerRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.appTitle}>Diagnostics & Push</Text>
+                <Text style={styles.subtitle}>
+                  Local reasoning engine with cloud-backed persistence & scheduling
+                </Text>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TouchableOpacity
+                  style={styles.settingsNavButton}
+                  onPress={() => setCurrentScreen('chat')}
+                >
+                  <Text style={styles.settingsNavButtonText}>💬 Chat</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.settingsNavButton}
+                  onPress={() => setCurrentScreen('settings')}
+                >
+                  <Text style={styles.settingsNavButtonText}>⚙️ Settings</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           </View>
-          <View style={styles.metaRow}>
-            <Text style={styles.metaLabel}>Cloud API Base URL:</Text>
-            <Text style={styles.metaValue}>{envConfig.cloudApiBaseUrl ?? 'Not configured'}</Text>
-          </View>
-          <View style={styles.metaRow}>
-            <Text style={styles.metaLabel}>EAS Project ID:</Text>
-            <Text style={styles.metaValue}>{envConfig.easProjectId ?? 'Not configured'}</Text>
-          </View>
-        </View>
 
-        <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.cardTitle}>Push Notification Status</Text>
-            <View
-              style={[
-                styles.badge,
-                { backgroundColor: getStateColor(registration.state) + '20' },
-              ]}
-            >
-              <Text
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Native Infrastructure</Text>
+            <Text style={styles.cardDescription}>
+              Phase 4.1 & 4.2 establish on-device secure credential storage, settings management,
+              and native notification lifecycle.
+            </Text>
+
+            <View style={styles.metaRow}>
+              <Text style={styles.metaLabel}>Environment:</Text>
+              <Text style={styles.metaValue}>{envConfig.environment}</Text>
+            </View>
+            <View style={styles.metaRow}>
+              <Text style={styles.metaLabel}>Cloud API Base URL:</Text>
+              <Text style={styles.metaValue}>{envConfig.cloudApiBaseUrl ?? 'Configurable in Settings'}</Text>
+            </View>
+            <View style={styles.metaRow}>
+              <Text style={styles.metaLabel}>EAS Project ID:</Text>
+              <Text style={styles.metaValue}>{envConfig.easProjectId ?? 'Not configured'}</Text>
+            </View>
+          </View>
+
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <Text style={styles.cardTitle}>Push Notification Status</Text>
+              <View
                 style={[
-                  styles.badgeText,
-                  { color: getStateColor(registration.state) },
+                  styles.badge,
+                  { backgroundColor: getStateColor(registration.state) + '20' },
                 ]}
               >
-                {registration.state}
-              </Text>
+                <Text
+                  style={[
+                    styles.badgeText,
+                    { color: getStateColor(registration.state) },
+                  ]}
+                >
+                  {registration.state}
+                </Text>
+              </View>
             </View>
+
+            {registration.error && (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>{registration.error}</Text>
+              </View>
+            )}
+
+            {registration.state === 'registered' && (
+              <View style={styles.successBox}>
+                <Text style={styles.successText}>
+                  Push token acquired and cached in memory. Ready for scheduled alerts.
+                </Text>
+              </View>
+            )}
+
+            <TouchableOpacity
+              style={[styles.button, isRegistering && styles.buttonDisabled]}
+              onPress={handleRegister}
+              disabled={isRegistering}
+            >
+              {isRegistering ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.buttonText}>
+                  {registration.state === 'registered'
+                    ? 'Registration Active'
+                    : registration.state === 'registration_failed'
+                    ? 'Retry Registration'
+                    : 'Enable Push Notifications'}
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <Text style={styles.infoNote}>
+              Note: In Expo Go on Android or simulators, notifications report an unsupported
+              environment. A physical device with an EAS project ID is required for remote push.
+            </Text>
           </View>
 
-          {registration.error && (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{registration.error}</Text>
+          {notificationCount > 0 && (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Foreground Events</Text>
+              <Text style={styles.metaLabel}>Received Count: {notificationCount}</Text>
+              {lastNotificationTitle && (
+                <Text style={styles.metaValue}>Last Title: {lastNotificationTitle}</Text>
+              )}
             </View>
           )}
-
-          {registration.state === 'registered' && (
-            <View style={styles.successBox}>
-              <Text style={styles.successText}>
-                Push token acquired and cached in memory. Ready for scheduled alerts.
-              </Text>
-            </View>
-          )}
-
-          <TouchableOpacity
-            style={[styles.button, isRegistering && styles.buttonDisabled]}
-            onPress={handleRegister}
-            disabled={isRegistering}
-          >
-            {isRegistering ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <Text style={styles.buttonText}>
-                {registration.state === 'registered'
-                  ? 'Registration Active'
-                  : registration.state === 'registration_failed'
-                  ? 'Retry Registration'
-                  : 'Enable Push Notifications'}
-              </Text>
-            )}
-          </TouchableOpacity>
-
-          <Text style={styles.infoNote}>
-            Note: In Expo Go on Android or simulators, notifications report an unsupported
-            environment. A physical device with an EAS project ID is required for remote push.
-          </Text>
-        </View>
-
-        {notificationCount > 0 && (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Foreground Events</Text>
-            <Text style={styles.metaLabel}>Received Count: {notificationCount}</Text>
-            {lastNotificationTitle && (
-              <Text style={styles.metaValue}>Last Title: {lastNotificationTitle}</Text>
-            )}
-          </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+        </ScrollView>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
@@ -186,21 +248,40 @@ const styles = StyleSheet.create({
   },
   container: {
     padding: 24,
-    paddingTop: 40,
+    paddingTop: 20,
   },
   header: {
-    marginBottom: 24,
+    marginBottom: 20,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
   },
   appTitle: {
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: '700',
     color: '#0F172A',
-    marginBottom: 6,
+    marginBottom: 4,
   },
   subtitle: {
-    fontSize: 14,
+    fontSize: 13,
     color: '#64748B',
-    lineHeight: 20,
+    lineHeight: 18,
+  },
+  settingsNavButton: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginLeft: 10,
+  },
+  settingsNavButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#2563EB',
   },
   card: {
     backgroundColor: '#FFFFFF',

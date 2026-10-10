@@ -20,7 +20,7 @@ The Personal AI Assistant is divided into three primary layers:
            Request       Planning       Request
               │            │             │
               ▼            ▼             ▼
-            CODE        CODE / AI      Local LLM
+            CODE        CODE / AI     Local / Gemini
               │            │             │
               └────────────┼─────────────┘
                            │
@@ -31,22 +31,24 @@ The Personal AI Assistant is divided into three primary layers:
                     User Approval
                     (when required)
                            │
-                           ▼
-                       Supabase
-                           │
-                           ▼
-                 ┌──────────────────┐
-                 │      CLOUD       │
-                 │ Event/Scheduler  │
-                 └────────┬─────────┘
-                          │
-                          ▼
-                    Notification
+              ┌────────────┴────────────┐
+              ▼                         ▼
+      [MODE A: Local Delivery]  [MODE B: Cloud Delivery]
+      ┌──────────────────────┐  ┌──────────────────────┐
+      │ Local SQLite Store   │  │ POST /plans/commit   │
+      │ + Native OS Notify   │  │ (Cloud Supabase)     │
+      └──────────────────────┘  └──────────┬───────────┘
+                                           ▼
+                                ┌──────────────────────┐
+                                │ Cloud Scheduler      │
+                                │ + Push Dispatcher    │
+                                └──────────────────────┘
 ```
 
-The architecture follows one core principle:
+The architecture follows two core principles:
 
-> **Use the simplest reliable mechanism capable of solving the request.**
+1. > **Personal data and memories belong to the user and remain on the user's device.**
+2. > **Use the simplest reliable mechanism capable of solving the request.**
 
 The local LLM should not be involved in operations that ordinary application code can perform reliably.
 
@@ -494,36 +496,24 @@ The validation layer should check things such as:
 
 ---
 
-# 13. Supabase
+# 13. Persistence Architecture: Local-First vs. Cloud Operations
+ 
+### Authoritative Local Store (On-Device SQLite)
+The user's mobile device is the authoritative source of truth for all personal data:
+* `local_conversations` and `local_messages`: Full chat history.
+* `local_memories`: Personal preferences, habits, commitments, and facts.
+* `local_reminders`: Authoritative reminder state, notes, and local OS notification references.
 
-Supabase is the persistent source of truth for the application.
+Encryption keys are held in `Expo.SecureStore` (`AFTER_FIRST_UNLOCK`). This data is never sent to the cloud backend.
 
-The local system writes approved state to Supabase.
+### Cloud Persistence (Supabase PostgreSQL - Operational Only)
+Supabase stores strictly the metadata necessary for explicitly authorized cloud services:
+* `accounts`: Internal account identity and lifecycle.
+* `devices`: Platform, device status, and sensitive Expo push tokens.
+* `action_plans`: Account-scoped approved plan fingerprints for idempotency.
+* `scheduled_sessions`: Account-scoped scheduled execution windows, atomic worker claim tokens, leases, and retry backoff states.
 
-The cloud system reads that state to perform scheduled operations.
-
-Potential data categories include:
-
-```text
-users
-conversations
-messages
-
-tasks
-reminders
-schedules
-events
-
-memories
-settings
-
-pending_actions
-tool_calls
-
-synchronization_metadata
-```
-
-The exact database schema will be defined separately.
+The cloud database does **not** store personal memories or chat history.
 
 ---
 
@@ -846,9 +836,9 @@ Simple deterministic operations should remain deterministic.
 
 The LLM does not directly control external systems.
 
-### Rule 3 — Supabase is persistent state
+### Rule 3 — Local device is authoritative for personal data; cloud is operational only
 
-Important application state must not exist only inside the local LLM's context.
+Personal memories, conversations, and private notes must remain on the user's device in local SQLite. The cloud database only stores operational execution state for explicitly authorized services.
 
 ### Rule 4 — Local AI is not required for cloud execution
 
