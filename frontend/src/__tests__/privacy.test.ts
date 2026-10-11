@@ -144,5 +144,32 @@ describe('PrivacyPolicyService (Strict Privacy Mode Enforcement)', () => {
       expect(decision.allowed).toBe(true);
       expect(decision.strictModeActive).toBe(false);
     });
+
+    it('strictly denies target cloud when Strict Privacy Mode is active', async () => {
+      mockedConfigStore.getItem.mockResolvedValueOnce('true');
+
+      const decision = await privacyService.enforcePrivacyPolicy({
+        target: 'cloud',
+        isRouterEscalated: false,
+      });
+
+      expect(decision.allowed).toBe(false);
+      expect(decision.strictModeActive).toBe(true);
+      expect(decision.reason).toContain('Strict Privacy Mode is active');
+    });
+
+    it('permits target cloud when Strict Privacy Mode is disabled', async () => {
+      mockedConfigStore.getItem.mockResolvedValueOnce('false');
+
+      const decision = await privacyService.enforcePrivacyPolicy({
+        target: 'cloud',
+        isRouterEscalated: false,
+      });
+
+      expect(decision.allowed).toBe(true);
+      expect(decision.strictModeActive).toBe(false);
+      expect(decision.reason).toContain('Approved cloud communication is permitted');
+    });
   });
 });
+

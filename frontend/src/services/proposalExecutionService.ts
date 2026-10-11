@@ -5,6 +5,7 @@ import {
   ProposedActionItem,
 } from '../db';
 import { LocalNotificationScheduler, localNotificationScheduler } from './localScheduler';
+import { CloudCommitClient } from './cloudCommitClient';
 
 export interface ProposalExecutionResult {
   success: boolean;
@@ -242,6 +243,145 @@ export class ProposalExecutionService {
       }
 
       throw err;
+    } finally {
+      this.executingLocks.delete(proposalId);
+    }
+  }
+
+  /**
+   * Commits an approved cloud proposal via the CloudCommitClient (Phase 4.6).
+   *
+   * SECURITY & LIFECYCLE INVARIANTS:
+   * 1. Proposal must exist, be in 'approved' status, and have delivery_method === 'cloud'.
+   * 2. Version must match expectedVersion exactly.
+   * 3. Editing the proposal increments version and resets status to 'pending_approval',
+   *    preventing stale revisions from being committed.
+   * 4. Idempotency: Uses proposal.id as the stable approval_id.
+   * 5. Mutex: Prevents concurrent submissions of the same proposal.
+   * 6. Preserves state truthfully on timeout/network failure without creating new operations.
+   */
+  async commitApprovedCloudProposal(
+    proposalId: string,
+    expectedVersion: number,
+    client: CloudCommitClient = new CloudCommitClient()
+  ): Promise<ProposalExecutionResult> {
+    if (this.executingLocks.has(proposalId)) {
+      throw new Error(
+        `Proposal '${proposalId}' is already currently executing. Duplicate submission prevented.`
+      );
+    }
+
+    this.executingLocks.add(proposalId);
+
+    try {
+      const proposal = await this.proposalRepo.getById(proposalId);
+      if (!proposal) {
+        throw new Error(`Proposal '${proposalId}' not found.`);
+      }
+
+      if (proposal.version !== expectedVersion) {
+        throw new Error(
+          `Version conflict: Proposal is at revision ${proposal.version}, but submission was requested for revision ${expectedVersion}. Please review and approve the latest revision.`
+        );
+      }
+
+      if (proposal.status !== 'approved') {
+        throw new Error(
+          `Cannot commit proposal in state '${proposal.status}'. Only 'approved' proposals can be committed to the cloud.`
+        );
+      }
+
+      if (proposal.delivery_method !== 'cloud') {
+        throw new Error(
+          `Cannot submit proposal with delivery_method '${proposal.delivery_method}' via cloud commit client. Only 'cloud' proposals are supported.`
+        );
+      }
+
+      // Transition approved -> executing
+      const executingProposal = await this.proposalRepo.transitionStatus(
+        proposalId,
+        'approved',
+        'executing',
+        expectedVersion,
+        { execution_status: 'pending' }
+      );
+
+      const commitResult = await client.commitProposal(executingProposal, expectedVersion);
+
+      if (commitResult.outcome === 'server_accepted') {
+        const executedProposal = await this.proposalRepo.transitionStatus(
+          proposalId,
+          'executing',
+          'executed',
+          expectedVersion,
+          {
+            execution_status: 'success',
+            execution_result: JSON.stringify({
+              outcome: commitResult.outcome,
+              approval_id: commitResult.approvalId,
+              sessions_created: commitResult.sessionsCreated,
+              is_idempotent_replay: commitResult.isIdempotentReplay,
+              delivery: commitResult.delivery,
+            }),
+          }
+        );
+
+        return {
+          success: true,
+          proposal: executedProposal,
+          message: commitResult.isIdempotentReplay
+            ? `Plan re-committed idempotently (${commitResult.sessionsCreated} sessions confirmed).`
+            : `Plan committed to cloud successfully (${commitResult.sessionsCreated} sessions created).`,
+        };
+      }
+
+      if (commitResult.outcome === 'outcome_unknown') {
+        // Ambiguous outcome (timeout or network drop):
+        // Preserve executing / pending state with diagnostic without claiming failure or success.
+        // Proposal remains tied to original approval_id for future reconciliation.
+        const updatedProposal = await this.proposalRepo.update(proposalId, {
+          execution_status: 'pending',
+          execution_result: JSON.stringify({
+            outcome: 'unknown',
+            approval_id: commitResult.approvalId,
+            is_ambiguous: true,
+            error: commitResult.error,
+          }),
+        });
+
+        return {
+          success: false,
+          proposal: updatedProposal ?? executingProposal,
+          message:
+            'Cloud commit outcome is unknown due to network timeout or connection failure. Original operation identity preserved for idempotent retry.',
+          isPartialFailure: true,
+          error: commitResult.error,
+        };
+      }
+
+      // Rejection or server error
+      const failedProposal = await this.proposalRepo.transitionStatus(
+        proposalId,
+        'executing',
+        'failed',
+        expectedVersion,
+        {
+          execution_status: 'failed',
+          execution_result: JSON.stringify({
+            outcome: commitResult.outcome,
+            approval_id: commitResult.approvalId,
+            http_status: commitResult.httpStatus,
+            error: commitResult.error,
+          }),
+        }
+      );
+
+      return {
+        success: false,
+        proposal: failedProposal,
+        message: `Cloud commit failed (${commitResult.outcome}): ${commitResult.error ?? 'Unknown error'}`,
+        error: commitResult.error,
+      };
     } finally {
       this.executingLocks.delete(proposalId);
     }

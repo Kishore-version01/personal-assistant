@@ -104,6 +104,15 @@ export class PrivacyPolicyService {
       };
     }
 
+    if (request.target === 'cloud') {
+      return {
+        allowed: true,
+        strictModeActive: false,
+        reason:
+          'Strict Privacy Mode is off. Approved cloud communication is permitted.',
+      };
+    }
+
     // Default catch-all
     return {
       allowed: false,
