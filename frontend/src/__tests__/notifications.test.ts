@@ -1,7 +1,9 @@
 import * as Notifications from 'expo-notifications';
 import {
   NotificationService,
+  getNotificationsModule,
   _resetNotificationsModuleCache,
+  _setCustomSubmoduleLoaderForTesting,
 } from '../services/notifications';
 import * as envModule from '../config/env';
 
@@ -302,6 +304,62 @@ describe('NotificationService (Mocked Native API)', () => {
       expect(result.token).toBeNull();
       expect(result.error).toContain('EAS project ID is not configured');
       expect(mockedNotifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Selective Submodule Loader (Android Expo Go)', () => {
+    beforeEach(() => {
+      _resetNotificationsModuleCache();
+      mockIsDevice = true;
+      mockPlatformOS = 'android';
+      mockAppOwnership = 'expo';
+      mockIsRunningInExpoGo = true;
+    });
+
+    afterEach(() => {
+      _resetNotificationsModuleCache();
+      mockPlatformOS = 'ios';
+      mockIsRunningInExpoGo = false;
+    });
+
+    it('uses the selective loader in Android Expo Go without evaluating root package', () => {
+      const mockSelectiveModule = {
+        getPermissionsAsync: jest.fn(),
+        requestPermissionsAsync: jest.fn(),
+        scheduleNotificationAsync: jest.fn(),
+        cancelScheduledNotificationAsync: jest.fn(),
+        getAllScheduledNotificationsAsync: jest.fn(),
+        setNotificationChannelAsync: jest.fn(),
+        AndroidImportance: { MAX: 5 },
+      };
+
+      const loaderSpy = jest.fn(() => mockSelectiveModule as any);
+      _setCustomSubmoduleLoaderForTesting(loaderSpy);
+
+      const mod = getNotificationsModule();
+      expect(loaderSpy).toHaveBeenCalledTimes(1);
+      expect(mod).toBe(mockSelectiveModule);
+      expect(mod?.scheduleNotificationAsync).toBeDefined();
+    });
+
+    it('handles submodule loader failure cleanly and returns null without unhandled exceptions', () => {
+      _setCustomSubmoduleLoaderForTesting(() => null);
+
+      const mod = getNotificationsModule();
+      expect(mod).toBeNull();
+    });
+
+    it('preserves root package loading in non-Android Expo Go environments', () => {
+      mockPlatformOS = 'ios';
+      mockIsRunningInExpoGo = false;
+
+      const loaderSpy = jest.fn();
+      _setCustomSubmoduleLoaderForTesting(loaderSpy);
+
+      const mod = getNotificationsModule();
+      // Selective loader should NOT be called for standalone or iOS dev build
+      expect(loaderSpy).not.toHaveBeenCalled();
+      expect(mod).toBeDefined();
     });
   });
 });

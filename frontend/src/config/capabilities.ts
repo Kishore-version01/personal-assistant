@@ -17,6 +17,8 @@ export interface RuntimeCapabilities {
   easProjectId: string | null;
   supportsRemotePush: boolean;
   unsupportedReason?: string;
+  supportsLocalNotifications: boolean;
+  localNotificationsUnsupportedReason?: string;
 }
 
 /**
@@ -24,8 +26,8 @@ export interface RuntimeCapabilities {
  *
  * CRITICAL SDK 53+ HOTFIX NOTE:
  * Remote push notification support was removed from Expo Go on Android in SDK 53.
- * Invoking or importing expo-notifications on Android Expo Go triggers an immediate
- * runtime crash from warnOfExpoGoPushUsage / addPushTokenListener at module load time.
+ * Invoking or importing remote push token APIs on Android Expo Go triggers an error.
+ * Local notifications, however, remain fully supported in Expo Go on Android.
  *
  * This function detects Android Expo Go BEFORE any push notification module is accessed,
  * guaranteeing safe degradation without crashing the application.
@@ -41,8 +43,11 @@ export function getRuntimeCapabilities(): RuntimeCapabilities {
   const expoGoViaAppOwnership = Constants.appOwnership === 'expo';
   const expoGoViaExecEnv =
     Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+  const expoGoViaVersion = Boolean((Constants as any)?.expoVersion);
 
-  const isExpoGo = Boolean(expoGoViaFn || expoGoViaAppOwnership || expoGoViaExecEnv);
+  const isExpoGo = Boolean(
+    expoGoViaFn || expoGoViaAppOwnership || expoGoViaExecEnv || expoGoViaVersion
+  );
 
   const isAndroidExpoGo = isAndroid && isExpoGo;
   const isIosExpoGo = isIos && isExpoGo;
@@ -72,6 +77,18 @@ export function getRuntimeCapabilities(): RuntimeCapabilities {
     supportsRemotePush = true;
   }
 
+  let supportsLocalNotifications = true;
+  let localNotificationsUnsupportedReason: string | undefined;
+
+  if (isWeb) {
+    supportsLocalNotifications = false;
+    localNotificationsUnsupportedReason =
+      'Web platform does not support native mobile OS scheduled notifications.';
+  } else {
+    // Both iOS and Android support local OS scheduled notifications in Expo Go and custom dev builds
+    supportsLocalNotifications = true;
+  }
+
   return {
     isAndroid,
     isIos,
@@ -85,5 +102,7 @@ export function getRuntimeCapabilities(): RuntimeCapabilities {
     easProjectId,
     supportsRemotePush,
     unsupportedReason,
+    supportsLocalNotifications,
+    localNotificationsUnsupportedReason,
   };
 }

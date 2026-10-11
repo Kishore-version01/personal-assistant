@@ -401,4 +401,143 @@ describe('Stage 4.3.3 — Native OS Notification Scheduler', () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
+
+  describe('8. Android Expo Go Notification Support', () => {
+    beforeEach(() => {
+      mockPlatformOS = 'android';
+      mockIsRunningInExpoGo = true;
+    });
+
+    afterEach(() => {
+      mockPlatformOS = 'ios';
+      mockIsRunningInExpoGo = false;
+    });
+
+    it('reaches local permission APIs instead of returning unsupported_environment in Android Expo Go', async () => {
+      const permResult = await scheduler.ensurePermissions();
+      expect(permResult.granted).toBe(true);
+      expect(permResult.status).toBe('granted');
+      expect(mockNotifModule.getPermissionsAsync).toHaveBeenCalled();
+    });
+
+    it('schedules a local reminder in Android Expo Go, preserving ownership metadata and persisting ID', async () => {
+      const scheduledAt = new Date(Date.now() + 3600000).toISOString();
+      const reminder = await reminderRepo.create({
+        id: 'android-expo-rem-1',
+        title: 'Water Plants',
+        body: 'Front porch ferns',
+        scheduled_at: scheduledAt,
+      });
+
+      const schedResult = await scheduler.scheduleReminder(reminder.id);
+      expect(schedResult.success).toBe(true);
+      if (schedResult.success) {
+        expect(schedResult.notificationId).toBe('os-notif-uuid-999');
+        expect(schedResult.reminder.notification_id).toBe('os-notif-uuid-999');
+      }
+
+      // Verify native invocation had the stable reminder ID and application source marker
+      expect(mockNotifModule.scheduleNotificationAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: expect.objectContaining({
+            title: 'Water Plants',
+            body: 'Front porch ferns',
+            data: {
+              reminderId: 'android-expo-rem-1',
+              source: 'personal-ai-assistant',
+            },
+          }),
+        })
+      );
+
+      // Verify persistence in SQLite
+      const fetched = await reminderRepo.getById('android-expo-rem-1');
+      expect(fetched?.notification_id).toBe('os-notif-uuid-999');
+    });
+
+    it('reports explicit failure when permission is denied in Android Expo Go without speculatively scheduling', async () => {
+      mockNotifModule.getPermissionsAsync = jest.fn().mockResolvedValue({
+        granted: false,
+        status: 'denied',
+        canAskAgain: false,
+      });
+
+      const reminder = await reminderRepo.create({
+        id: 'android-expo-denied',
+        title: 'Check Mail',
+        scheduled_at: new Date(Date.now() + 3600000).toISOString(),
+      });
+
+      const schedResult = await scheduler.scheduleReminder(reminder.id);
+      expect(schedResult.success).toBe(false);
+      if (!schedResult.success) {
+        expect(schedResult.reason).toBe('permission_denied');
+        expect(schedResult.error).toContain('denied by the user');
+      }
+
+      expect(mockNotifModule.scheduleNotificationAsync).not.toHaveBeenCalled();
+
+      // Reminder is preserved in SQLite without notification_id
+      const fetched = await reminderRepo.getById('android-expo-denied');
+      expect(fetched?.status).toBe('active');
+      expect(fetched?.notification_id).toBeNull();
+    });
+
+    it('handles genuine native scheduling errors in Android Expo Go without falsely claiming success', async () => {
+      mockNotifModule.scheduleNotificationAsync = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('Android AlarmManager quota exceeded'));
+
+      const reminder = await reminderRepo.create({
+        id: 'android-expo-native-fail',
+        title: 'Native Failure',
+        scheduled_at: new Date(Date.now() + 3600000).toISOString(),
+      });
+
+      const schedResult = await scheduler.scheduleReminder(reminder.id);
+      expect(schedResult.success).toBe(false);
+      if (!schedResult.success) {
+        expect(schedResult.reason).toBe('scheduling_failed');
+        expect(schedResult.error).toContain('Android AlarmManager quota exceeded');
+      }
+
+      const fetched = await reminderRepo.getById('android-expo-native-fail');
+      expect(fetched?.notification_id).toBeNull();
+    });
+
+    it('reuses existing OS notification in Android Expo Go when pre-scheduling duplicate check matches', async () => {
+      const scheduledAt = new Date(Date.now() + 3600000).toISOString();
+      const reminder = await reminderRepo.create({
+        id: 'android-expo-dup-check',
+        title: 'Duplicate Check',
+        scheduled_at: scheduledAt,
+      });
+
+      mockNotifModule.getAllScheduledNotificationsAsync = jest.fn().mockResolvedValue([
+        {
+          identifier: 'existing-android-expo-notif-777',
+          content: {
+            title: 'Duplicate Check',
+            data: {
+              reminderId: 'android-expo-dup-check',
+              source: 'personal-ai-assistant',
+            },
+          },
+        },
+      ]);
+
+      const schedResult = await scheduler.scheduleReminder(reminder.id);
+      expect(schedResult.success).toBe(true);
+      if (schedResult.success) {
+        expect(schedResult.notificationId).toBe('existing-android-expo-notif-777');
+      }
+
+      // Crucial: scheduleNotificationAsync must NOT have been called
+      expect(mockNotifModule.scheduleNotificationAsync).not.toHaveBeenCalled();
+
+      // SQLite must be updated with reused ID
+      const fetched = await reminderRepo.getById('android-expo-dup-check');
+      expect(fetched?.notification_id).toBe('existing-android-expo-notif-777');
+    });
+  });
 });

@@ -410,4 +410,62 @@ describe('Stage 4.3.4 — App-Wake Reconciliation Service', () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
+
+  describe('9. Android Expo Go Reconciliation Support', () => {
+    beforeEach(() => {
+      mockPlatformOS = 'android';
+      mockIsRunningInExpoGo = true;
+    });
+
+    afterEach(() => {
+      mockPlatformOS = 'ios';
+      mockIsRunningInExpoGo = false;
+    });
+
+    it('proceeds with reconciliation in Android Expo Go instead of rejecting with unsupported_environment', async () => {
+      const futureTime = new Date(Date.now() + 7200000).toISOString();
+      await reminderRepo.create({
+        id: 'android-expo-rec-1',
+        title: 'Call Doctor',
+        scheduled_at: futureTime,
+        status: 'active',
+        notification_id: null,
+      });
+
+      const recResult = await reconciliationService.reconcile();
+      expect(recResult.status).toBe('completed');
+      expect(recResult.restoredCount).toBe(1);
+      expect(scheduledList.length).toBe(1);
+
+      // Verify the restored notification includes the app marker
+      expect(scheduledList[0].content.data.source).toBe('personal-ai-assistant');
+      expect(scheduledList[0].content.data.reminderId).toBe('android-expo-rec-1');
+    });
+
+    it('preserves unrelated external notifications during Android Expo Go reconciliation', async () => {
+      // Unrelated notification from another app or service
+      scheduledList.push({
+        identifier: 'foreign-notification-id-999',
+        content: {
+          title: 'Third Party Alarm',
+          data: { source: 'calendar-sync-app' },
+        },
+      });
+
+      const recResult = await reconciliationService.reconcile();
+      expect(recResult.status).toBe('nothing_to_repair');
+
+      // The unrelated notification must NOT be touched or cancelled
+      expect(scheduledList.some((n) => n.identifier === 'foreign-notification-id-999')).toBe(true);
+      expect(mockNotifModule.cancelScheduledNotificationAsync).not.toHaveBeenCalled();
+    });
+
+    it('returns unsupported_environment when local notifications are disabled (e.g. Web)', async () => {
+      mockPlatformOS = 'web';
+
+      const recResult = await reconciliationService.reconcile();
+      expect(recResult.status).toBe('unsupported_environment');
+      expect(recResult.error).toContain('Web platform does not support native mobile OS scheduled notifications');
+    });
+  });
 });

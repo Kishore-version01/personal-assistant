@@ -108,7 +108,7 @@ export class LocalNotificationScheduler {
    */
   public async ensurePermissions(): Promise<PermissionStatusResult> {
     const caps = getRuntimeCapabilities();
-    if (caps.isAndroidExpoGo) {
+    if (!caps.supportsLocalNotifications) {
       return {
         granted: false,
         status: 'unsupported_environment',
@@ -208,13 +208,14 @@ export class LocalNotificationScheduler {
     // 5. Ensure notification permissions are granted
     const perm = await this.ensurePermissions();
     if (!perm.granted) {
+      const caps = getRuntimeCapabilities();
       return {
         success: false,
         reminder,
         reason: perm.status === 'unsupported_environment' ? 'unsupported_environment' : 'permission_denied',
         error:
           perm.status === 'unsupported_environment'
-            ? 'Local notifications are not supported in Expo Go on Android. Use a development build.'
+            ? (caps.localNotificationsUnsupportedReason ?? 'Local notifications are not supported in this environment.')
             : 'Notification permission is denied by the user.',
       };
     }

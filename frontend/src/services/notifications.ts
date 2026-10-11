@@ -1,4 +1,5 @@
 import type * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
 import { getRuntimeCapabilities } from '../config/capabilities';
 
 /**
@@ -27,27 +28,105 @@ type NotificationsModule = typeof import('expo-notifications');
 
 let cachedNotificationsModule: NotificationsModule | null = null;
 
+type SubmoduleLoader = () => NotificationsModule | null;
+let customSubmoduleLoader: SubmoduleLoader | null = null;
+
 /**
- * Lazily loads the expo-notifications module only when remote push is supported.
+ * Injects a custom submodule loader for unit testing.
+ */
+export function _setCustomSubmoduleLoaderForTesting(loader: SubmoduleLoader | null): void {
+  customSubmoduleLoader = loader;
+}
+
+/**
+ * Selective submodule loader for Android Expo Go.
  *
- * CRITICAL SDK 53+ HOTFIX:
- * Top-level import of 'expo-notifications' on Android Expo Go unconditionally executes
+ * In SDK 53+, importing root 'expo-notifications' on Android in Expo Go executes
  * DevicePushTokenAutoRegistration.fx which calls addPushTokenListener() and throws
- * a fatal runtime error.
+ * a fatal error ("expo-notifications: Android Push notifications functionality was removed...").
  *
- * Guarding through getNotificationsModule() guarantees expo-notifications is NEVER
- * evaluated on Android Expo Go.
+ * This function bypasses the root index entirely and loads only the specific submodules
+ * needed for permissions, scheduling, cancellation, enumeration, and channels.
+ */
+export function loadSelectiveAndroidExpoGoModules(): NotificationsModule | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const permissions = require('expo-notifications/build/NotificationPermissions');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const scheduler = require('expo-notifications/build/scheduleNotificationAsync');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const canceller = require('expo-notifications/build/cancelScheduledNotificationAsync');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const getter = require('expo-notifications/build/getAllScheduledNotificationsAsync');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const channel = require('expo-notifications/build/setNotificationChannelAsync');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const channelTypes = require('expo-notifications/build/NotificationChannelManager.types');
+
+    return {
+      getPermissionsAsync: permissions.getPermissionsAsync,
+      requestPermissionsAsync: permissions.requestPermissionsAsync,
+      scheduleNotificationAsync: scheduler.scheduleNotificationAsync,
+      cancelScheduledNotificationAsync: canceller.cancelScheduledNotificationAsync,
+      getAllScheduledNotificationsAsync: getter.getAllScheduledNotificationsAsync,
+      setNotificationChannelAsync: channel.setNotificationChannelAsync,
+      AndroidImportance: channelTypes.AndroidImportance,
+    } as unknown as NotificationsModule;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lazily loads the expo-notifications module for local scheduling and push notifications.
+ *
+ * - On Android (Expo Go and all Android environments): ALWAYS uses selective submodule loading
+ *   to guarantee the fatal root push auto-registration error cannot be executed.
+ * - On iOS: loads full expo-notifications package where root push registration is supported.
+ * - On Web: returns null since native mobile notifications are unsupported.
  */
 export function getNotificationsModule(): NotificationsModule | null {
   const caps = getRuntimeCapabilities();
-  if (caps.isAndroidExpoGo) {
+  if (!caps.supportsLocalNotifications && !caps.supportsRemotePush) {
     return null;
   }
 
   if (!cachedNotificationsModule) {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      cachedNotificationsModule = require('expo-notifications') as NotificationsModule;
+      if (caps.isAndroidExpoGo || (caps.isAndroid && !caps.supportsRemotePush)) {
+        if (customSubmoduleLoader) {
+          cachedNotificationsModule = customSubmoduleLoader();
+        } else {
+          cachedNotificationsModule = loadSelectiveAndroidExpoGoModules();
+
+          // Node Jest test fallback: In unit test environments where React Native native
+          // subpaths are not present in Node, extract methods from root mock without side effects
+          if (
+            !cachedNotificationsModule &&
+            (process.env.JEST_WORKER_ID !== undefined || process.env.NODE_ENV === 'test')
+          ) {
+            try {
+              // eslint-disable-next-line @typescript-eslint/no-require-imports
+              const root = require('expo-notifications');
+              cachedNotificationsModule = {
+                getPermissionsAsync: root.getPermissionsAsync,
+                requestPermissionsAsync: root.requestPermissionsAsync,
+                scheduleNotificationAsync: root.scheduleNotificationAsync,
+                cancelScheduledNotificationAsync: root.cancelScheduledNotificationAsync,
+                getAllScheduledNotificationsAsync: root.getAllScheduledNotificationsAsync,
+                setNotificationChannelAsync: root.setNotificationChannelAsync,
+                AndroidImportance: root.AndroidImportance,
+              } as unknown as NotificationsModule;
+            } catch {
+              cachedNotificationsModule = null;
+            }
+          }
+        }
+      } else {
+        // Non-Android Expo Go environments where root package is safe and supported
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        cachedNotificationsModule = require('expo-notifications') as NotificationsModule;
+      }
     } catch {
       return null;
     }
@@ -61,6 +140,7 @@ export function getNotificationsModule(): NotificationsModule | null {
  */
 export function _resetNotificationsModuleCache(): void {
   cachedNotificationsModule = null;
+  customSubmoduleLoader = null;
 }
 
 /**

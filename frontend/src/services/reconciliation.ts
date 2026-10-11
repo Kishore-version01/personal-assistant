@@ -71,7 +71,7 @@ export class ReminderReconciliationService {
 
   private async performReconciliation(nowDate: Date): Promise<ReconciliationResult> {
     const caps = getRuntimeCapabilities();
-    if (caps.isAndroidExpoGo) {
+    if (!caps.supportsLocalNotifications) {
       return {
         status: 'unsupported_environment',
         retainedCount: 0,
@@ -80,7 +80,9 @@ export class ReminderReconciliationService {
         orphanedCancelledCount: 0,
         pastDueSkippedCount: 0,
         failedCount: 0,
-        error: 'Notifications are not supported in Expo Go on Android. Custom development build required.',
+        error:
+          caps.localNotificationsUnsupportedReason ??
+          'Local notifications are not supported in this environment.',
       };
     }
 

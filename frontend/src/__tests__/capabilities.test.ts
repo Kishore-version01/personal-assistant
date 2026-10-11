@@ -52,7 +52,7 @@ describe('Runtime Capabilities Detection (capabilities.ts)', () => {
     });
   });
 
-  it('detects Android Expo Go and disables remote push', () => {
+  it('detects Android Expo Go, keeps local notifications enabled, but disables remote push', () => {
     mockPlatformOS = 'android';
     mockAppOwnership = 'expo';
     mockIsRunningInExpoGo = true;
@@ -63,13 +63,19 @@ describe('Runtime Capabilities Detection (capabilities.ts)', () => {
     expect(caps.isExpoGo).toBe(true);
     expect(caps.isAndroidExpoGo).toBe(true);
     expect(caps.isCustomDevBuild).toBe(false);
+
+    // Local notifications are supported in Expo Go on Android
+    expect(caps.supportsLocalNotifications).toBe(true);
+    expect(caps.localNotificationsUnsupportedReason).toBeUndefined();
+
+    // Remote push notifications remain strictly unsupported in Expo Go on Android (SDK 53+)
     expect(caps.supportsRemotePush).toBe(false);
     expect(caps.unsupportedReason).toContain(
       'Remote push notifications are not supported in Expo Go on Android (SDK 53+)'
     );
   });
 
-  it('detects Android custom development build with physical device and EAS project ID as supported', () => {
+  it('detects Android custom development build with physical device and EAS project ID as supported for both', () => {
     mockPlatformOS = 'android';
     mockAppOwnership = 'standalone';
     mockIsRunningInExpoGo = false;
@@ -81,6 +87,7 @@ describe('Runtime Capabilities Detection (capabilities.ts)', () => {
     expect(caps.isExpoGo).toBe(false);
     expect(caps.isAndroidExpoGo).toBe(false);
     expect(caps.isCustomDevBuild).toBe(true);
+    expect(caps.supportsLocalNotifications).toBe(true);
     expect(caps.supportsRemotePush).toBe(true);
     expect(caps.unsupportedReason).toBeUndefined();
   });
@@ -96,6 +103,7 @@ describe('Runtime Capabilities Detection (capabilities.ts)', () => {
     expect(caps.isIos).toBe(true);
     expect(caps.isExpoGo).toBe(false);
     expect(caps.isCustomDevBuild).toBe(true);
+    expect(caps.supportsLocalNotifications).toBe(true);
     expect(caps.supportsRemotePush).toBe(true);
   });
 
@@ -105,6 +113,7 @@ describe('Runtime Capabilities Detection (capabilities.ts)', () => {
     const caps = getRuntimeCapabilities();
 
     expect(caps.isPhysicalDevice).toBe(false);
+    expect(caps.supportsLocalNotifications).toBe(true);
     expect(caps.supportsRemotePush).toBe(false);
     expect(caps.unsupportedReason).toContain('Push notifications require a physical device');
   });
@@ -119,16 +128,21 @@ describe('Runtime Capabilities Detection (capabilities.ts)', () => {
     const caps = getRuntimeCapabilities();
 
     expect(caps.hasEasProjectConfig).toBe(false);
+    expect(caps.supportsLocalNotifications).toBe(true);
     expect(caps.supportsRemotePush).toBe(false);
     expect(caps.unsupportedReason).toContain('EAS project ID is not configured');
   });
 
-  it('detects web environment and disables native push', () => {
+  it('detects web environment and disables native push and local notifications', () => {
     mockPlatformOS = 'web';
 
     const caps = getRuntimeCapabilities();
 
     expect(caps.isWeb).toBe(true);
+    expect(caps.supportsLocalNotifications).toBe(false);
+    expect(caps.localNotificationsUnsupportedReason).toContain(
+      'Web platform does not support native mobile OS scheduled notifications'
+    );
     expect(caps.supportsRemotePush).toBe(false);
     expect(caps.unsupportedReason).toContain('Web platform does not support native mobile push');
   });
