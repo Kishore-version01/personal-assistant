@@ -31,6 +31,17 @@ export type CancelReminderNotificationResult =
   | { success: true; reminder: LocalReminder }
   | { success: false; error: string };
 
+function isNotificationNotFoundError(err: unknown): boolean {
+  if (!err) return false;
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('not found') ||
+    msg.includes('unknown') ||
+    msg.includes('no notification') ||
+    msg.includes('does not exist')
+  );
+}
+
 /**
  * Service managing local OS notification scheduling for personal reminders.
  *
@@ -84,7 +95,10 @@ export class LocalNotificationScheduler {
     try {
       await mod.cancelScheduledNotificationAsync(osNotificationId);
       return true;
-    } catch {
+    } catch (err) {
+      if (isNotificationNotFoundError(err)) {
+        return true;
+      }
       return false;
     }
   }
@@ -372,13 +386,31 @@ export class LocalNotificationScheduler {
       return { success: false, reason: 'not_found', error: `Reminder '${reminderId}' not found` };
     }
 
-    // 2. Reject cancelled reminders (per decision 4)
+    // 2. Reject cancelled and completed reminders
     if (reminder.status === 'cancelled') {
       return {
         success: false,
         reminder,
         reason: 'inactive_reminder',
         error: `Cannot reschedule cancelled reminder '${reminder.title}'. Please create a new reminder instead.`,
+      };
+    }
+
+    if (reminder.status === 'completed') {
+      return {
+        success: false,
+        reminder,
+        reason: 'inactive_reminder',
+        error: `Cannot reschedule completed reminder '${reminder.title}'. Please create a new reminder instead.`,
+      };
+    }
+
+    if (reminder.status !== 'active' && reminder.status !== 'missed') {
+      return {
+        success: false,
+        reminder,
+        reason: 'inactive_reminder',
+        error: `Cannot reschedule reminder '${reminder.title}' with status '${reminder.status}'. Only active and missed reminders can be rescheduled.`,
       };
     }
 
@@ -519,13 +551,15 @@ export class LocalNotificationScheduler {
       try {
         await mod.cancelScheduledNotificationAsync(reminder.notification_id);
       } catch (osErr) {
-        // CRITICAL INTEGRATION INVARIANT:
-        // If OS cancellation fails, do NOT clear notification_id as if it succeeded!
-        // Preserve state so later reconciliation can observe and retry cancellation.
-        return {
-          success: false,
-          error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
-        };
+        if (!isNotificationNotFoundError(osErr)) {
+          // CRITICAL INTEGRATION INVARIANT:
+          // If OS cancellation fails for unexpected errors, do NOT clear notification_id as if it succeeded!
+          // Preserve state so later reconciliation can observe and retry cancellation.
+          return {
+            success: false,
+            error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
+          };
+        }
       }
     }
 
@@ -574,10 +608,12 @@ export class LocalNotificationScheduler {
       try {
         await mod.cancelScheduledNotificationAsync(reminder.notification_id);
       } catch (osErr) {
-        return {
-          success: false,
-          error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
-        };
+        if (!isNotificationNotFoundError(osErr)) {
+          return {
+            success: false,
+            error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
+          };
+        }
       }
     }
 

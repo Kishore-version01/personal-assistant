@@ -258,9 +258,9 @@ describe('Phase 1 — Snooze and Reschedule Single Reminders', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // 7. Completed -> Active
+  // 7. Completed Status Rejected
   // ---------------------------------------------------------------------------
-  it('reschedules a completed reminder back to active with a fresh notification', async () => {
+  it('strictly rejects rescheduling or snoozing completed reminders', async () => {
     const created = await reminderRepo.create({
       title: 'Daily Standup',
       scheduled_at: new Date(nowAnchor.getTime() - 30 * 60 * 1000).toISOString(),
@@ -271,10 +271,13 @@ describe('Phase 1 — Snooze and Reschedule Single Reminders', () => {
     const futureDate = new Date(nowAnchor.getTime() + 2 * 60 * 60 * 1000);
     const result = await scheduler.rescheduleReminder(created.id, futureDate);
 
-    expect(result.success).toBe(true);
-    expect(result.reminder!.status).toBe('active');
-    expect(result.reminder!.scheduled_at).toBe(futureDate.toISOString());
-    expect(result.reminder!.notification_id).toBe('os-notif-101');
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('Cannot reschedule completed reminder');
+    }
+
+    const fetched = await reminderRepo.getById(created.id);
+    expect(fetched!.status).toBe('completed');
   });
 
   // ---------------------------------------------------------------------------
@@ -458,5 +461,106 @@ describe('Phase 1 — Snooze and Reschedule Single Reminders', () => {
     } finally {
       (globalThis as any).fetch = originalFetch;
     }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 14. Old Notification Cancel Failure & Reconciliation Repair
+  // ---------------------------------------------------------------------------
+  it('handles old-notification cancel failure post-DB update, and reconciliation repairs it to exactly one live notification', async () => {
+    const origTime = new Date(nowAnchor.getTime() + 30 * 60 * 1000);
+    const created = await reminderRepo.create({
+      title: 'Doctor Appointment',
+      scheduled_at: origTime.toISOString(),
+      notification_id: 'old-notif-fail-cancel',
+    });
+
+    let osList = [
+      {
+        identifier: 'old-notif-fail-cancel',
+        content: { data: { reminderId: created.id, source: 'personal-ai-assistant' } },
+      },
+    ];
+
+    mockNotifModule.getAllScheduledNotificationsAsync.mockImplementation(async () => [...osList]);
+    mockNotifModule.cancelScheduledNotificationAsync.mockImplementation(async (id: string) => {
+      if (id === 'old-notif-fail-cancel') {
+        throw new Error('OS cancel temporary failure');
+      }
+      osList = osList.filter((item) => item.identifier !== id);
+    });
+
+    mockNotifModule.scheduleNotificationAsync.mockImplementation(async (req: any) => {
+      const newId = 'new-notif-repaired';
+      osList.push({
+        identifier: newId,
+        content: req.content,
+      });
+      return newId;
+    });
+
+    const newTime = new Date(nowAnchor.getTime() + 60 * 60 * 1000);
+    const result = await scheduler.rescheduleReminder(created.id, newTime);
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.notificationId).toBe('new-notif-repaired');
+    }
+    const updated = await reminderRepo.getById(created.id);
+    expect(updated?.notification_id).toBe('new-notif-repaired');
+
+    // Currently two live notifications exist in OS (new and old)
+    expect(osList.length).toBe(2);
+
+    // Restore cancel capability for reconciliation to clean up
+    mockNotifModule.cancelScheduledNotificationAsync.mockImplementation(async (id: string) => {
+      osList = osList.filter((item) => item.identifier !== id);
+    });
+
+    const reconService = new ReminderReconciliationService(reminderRepo, scheduler);
+    const reconResult = await reconService.reconcile(nowAnchor);
+
+    expect(reconResult.retainedCount).toBe(1);
+    expect(reconResult.cancelledObsoleteCount).toBe(1);
+    expect(osList.length).toBe(1);
+    expect(osList[0].identifier).toBe('new-notif-repaired');
+  });
+
+  // ---------------------------------------------------------------------------
+  // 15. Snoozing Reminder Whose Old Notification Is No Longer Pending ("Not Found")
+  // ---------------------------------------------------------------------------
+  it('succeeds when snoozing a reminder whose old notification is no longer pending (cancel rejects as not found)', async () => {
+    const origTime = new Date(nowAnchor.getTime() + 30 * 60 * 1000);
+    const created = await reminderRepo.create({
+      title: 'Water Plants',
+      scheduled_at: origTime.toISOString(),
+      notification_id: 'old-notif-not-found',
+    });
+
+    let osList: any[] = [];
+    mockNotifModule.getAllScheduledNotificationsAsync.mockImplementation(async () => [...osList]);
+    mockNotifModule.scheduleNotificationAsync.mockImplementation(async (req: any) => {
+      const newId = 'new-notif-water';
+      osList.push({
+        identifier: newId,
+        content: req.content,
+      });
+      return newId;
+    });
+    mockNotifModule.cancelScheduledNotificationAsync.mockImplementation(async (id: string) => {
+      if (id === 'old-notif-not-found') {
+        throw new Error('Notification not found in native store');
+      }
+      osList = osList.filter((item) => item.identifier !== id);
+    });
+
+    const res = await router.routeAndExecute('snooze Water Plants for 15 mins', nowAnchor);
+
+    expect(res.handled).toBe(true);
+    expect(res.response).toContain('Snoozed reminder: "Water Plants" for 15 mins');
+
+    const updated = await reminderRepo.getById(created.id);
+    expect(updated?.notification_id).toBe('new-notif-water');
+    expect(osList.length).toBe(1);
+    expect(osList[0].identifier).toBe('new-notif-water');
   });
 });

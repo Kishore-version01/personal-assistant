@@ -272,6 +272,15 @@ export class ReminderReconciliationService {
         } else {
           failedCount++;
         }
+      } else {
+        // App-owned notification for an existing reminder that was NOT matched as the reminder's live notification
+        // (e.g. a stale duplicate notification after rescheduling or partial cancellation failure)
+        const cancelled = await this.scheduler.cancelOsNotification(req.identifier);
+        if (cancelled) {
+          cancelledObsoleteCount++;
+        } else {
+          failedCount++;
+        }
       }
     }
 
