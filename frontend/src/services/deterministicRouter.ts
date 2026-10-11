@@ -31,6 +31,12 @@ const REMINDER_LIST_REGEX =
 const REMINDER_CANCEL_REGEX =
   /^\s*(?:please\s+)?(?:cancel|delete|remove)\s+(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+(.+)\s*$/i;
 
+const REMINDER_SNOOZE_REGEX =
+  /^\s*(?:please\s+)?snooze\s+(?:(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+)?(.+?)\s+(?:for\s+)?(\d+)\s*(minutes?|mins?|hours?|hrs?)\s*$/i;
+
+const REMINDER_RESCHEDULE_REGEX =
+  /^\s*(?:please\s+)?reschedule\s+(?:(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+)?(.+?)\s+to\s+(.+)\s*$/i;
+
 const MEMORY_REMEMBER_REGEX =
   /^\s*(?:please\s+)?(?:remember\s+that|remember:|note\s+that|keep\s+in\s+mind\s+that)\s+(.+)\s*$/i;
 
@@ -188,7 +194,7 @@ export class DeterministicRouter {
         action: 'help',
         response:
           'I am your local-first Personal AI Assistant. Here is what I can do locally on your device without cloud connection:\n\n' +
-          '• Reminders: "Remind me to study at 7 PM", "Remind me to stretch in 20 minutes", "List reminders", "Cancel reminder <title>"\n' +
+          '• Reminders: "Remind me to study at 7 PM", "Remind me to stretch in 20 minutes", "List reminders", "Cancel reminder <title>", "Snooze <title> for 15 minutes", "Reschedule <title> to 8 PM"\n' +
           '• Local Memory: "Remember that I like black coffee", "What do you remember?"\n' +
           '• Privacy: Strict Privacy Mode is enforced on-device. When active, zero data leaves your phone.',
       };
@@ -276,6 +282,174 @@ export class DeterministicRouter {
           action: 'cancel_reminder',
           error: String(err),
           response: `Error cancelling reminder in local storage: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+
+    // Helper to resolve reminder target by name/title/id
+    const resolveReminderTarget = async (targetRaw: string, actionName: string) => {
+      const target = targetRaw.trim().toLowerCase();
+      const all = await this.reminderRepo.list();
+      const matches = all.filter(
+        (r) =>
+          r.id.toLowerCase() === target ||
+          r.title.toLowerCase().includes(target) ||
+          target.includes(r.title.toLowerCase())
+      );
+
+      if (matches.length === 0) {
+        return {
+          errorResponse: `No reminder found matching "${targetRaw}".`,
+        };
+      }
+
+      // Check if all matches are cancelled (Decision 4: 'cancelled' is rejected)
+      const nonCancelled = matches.filter((r) => r.status !== 'cancelled');
+      if (nonCancelled.length === 0) {
+        return {
+          errorResponse: `Cannot ${actionName} reminder "${matches[0].title}" because it is cancelled. Please create a new reminder instead.`,
+        };
+      }
+
+      // If multiple eligible matches, list them and change nothing (Decision 3)
+      if (nonCancelled.length > 1) {
+        const lines = nonCancelled.map(
+          (r, idx) =>
+            `${idx + 1}. "${r.title}" (Status: ${r.status}, Scheduled: ${new Date(r.scheduled_at).toLocaleString()})`
+        );
+        return {
+          errorResponse: `Multiple reminders match "${targetRaw}":\n${lines.join('\n')}\nPlease specify the exact title or ID to ${actionName}.`,
+        };
+      }
+
+      return { reminder: nonCancelled[0] };
+    };
+
+    // --- 3b. Snooze Reminder ---
+    const snoozeMatch = text.match(REMINDER_SNOOZE_REGEX);
+    if (snoozeMatch) {
+      const targetRaw = snoozeMatch[1].trim();
+      const amount = parseInt(snoozeMatch[2], 10);
+      const unit = snoozeMatch[3].toLowerCase();
+
+      try {
+        const resolved = await resolveReminderTarget(targetRaw, 'snooze');
+        if (resolved.errorResponse) {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'snooze_reminder',
+            response: resolved.errorResponse,
+          };
+        }
+
+        const reminder = resolved.reminder!;
+        const newDate = new Date(referenceTime.getTime());
+        if (unit.startsWith('h')) {
+          newDate.setHours(newDate.getHours() + amount);
+        } else {
+          newDate.setMinutes(newDate.getMinutes() + amount);
+        }
+
+        if (newDate.getTime() <= referenceTime.getTime()) {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'snooze_reminder',
+            response: `Cannot snooze "${reminder.title}" to a past or current time (${newDate.toLocaleString()}).`,
+          };
+        }
+
+        const result = await this.scheduler.rescheduleReminder(reminder.id, newDate);
+        if (result.success) {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'snooze_reminder',
+            response: `Snoozed reminder: "${reminder.title}" for ${amount} ${unit} (new time: ${newDate.toLocaleString()}).`,
+          };
+        } else {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'snooze_reminder',
+            error: result.error,
+            response: `Failed to snooze reminder: ${result.error}`,
+          };
+        }
+      } catch (err) {
+        return {
+          handled: true,
+          route: 'deterministic',
+          action: 'snooze_reminder',
+          error: String(err),
+          response: `Error snoozing reminder: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+
+    // --- 3c. Reschedule Reminder ---
+    const rescheduleMatch = text.match(REMINDER_RESCHEDULE_REGEX);
+    if (rescheduleMatch) {
+      const targetRaw = rescheduleMatch[1].trim();
+      const timeExpr = rescheduleMatch[2].trim();
+
+      try {
+        const resolved = await resolveReminderTarget(targetRaw, 'reschedule');
+        if (resolved.errorResponse) {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'reschedule_reminder',
+            response: resolved.errorResponse,
+          };
+        }
+
+        const reminder = resolved.reminder!;
+        const newDate = parseTargetTime(timeExpr, referenceTime);
+
+        if (!newDate) {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'reschedule_reminder',
+            response: `Could not parse new time "${timeExpr}". Please use a format like "7 PM", "tomorrow at 9 AM", or "in 30 minutes".`,
+          };
+        }
+
+        if (newDate.getTime() <= referenceTime.getTime()) {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'reschedule_reminder',
+            response: `Cannot reschedule "${reminder.title}" to a past time (${newDate.toLocaleString()}).`,
+          };
+        }
+
+        const result = await this.scheduler.rescheduleReminder(reminder.id, newDate);
+        if (result.success) {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'reschedule_reminder',
+            response: `Rescheduled reminder: "${reminder.title}" to ${newDate.toLocaleString()}.`,
+          };
+        } else {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'reschedule_reminder',
+            error: result.error,
+            response: `Failed to reschedule reminder: ${result.error}`,
+          };
+        }
+      } catch (err) {
+        return {
+          handled: true,
+          route: 'deterministic',
+          action: 'reschedule_reminder',
+          error: String(err),
+          response: `Error rescheduling reminder: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
     }

@@ -343,6 +343,158 @@ export class LocalNotificationScheduler {
   }
 
   /**
+   * Reschedules an existing reminder to a new target time.
+   *
+   * SAFETY INVARIANTS:
+   * 1. Allowed statuses: 'active', 'missed', and 'completed' (restored to 'active').
+   *    'cancelled' is strictly rejected.
+   * 2. Past-due rejection: newScheduledAt must be strictly in the future.
+   * 3. Atomicity and Rollback:
+   *    - Schedules the new OS notification first. If native scheduling fails, the
+   *      original reminder and original OS notification remain completely untouched.
+   *    - Updates SQLite record with new time, status='active', and new notification_id.
+   *    - If SQLite update fails, immediately rolls back by cancelling the new OS notification.
+   *      The original reminder and original OS notification remain completely untouched.
+   *    - Once SQLite update succeeds, cancels the old OS notification if one was active.
+   * 4. Notification identity: Exactly replaces old notification with new notification.
+   */
+  public async rescheduleReminder(
+    reminderId: string,
+    newScheduledAt: Date
+  ): Promise<ScheduleReminderResult> {
+    if (!reminderId || reminderId.trim().length === 0) {
+      return { success: false, reason: 'not_found', error: 'Reminder ID is required' };
+    }
+
+    // 1. Fetch reminder from SQLite
+    const reminder = await this.reminderRepo.getById(reminderId.trim());
+    if (!reminder) {
+      return { success: false, reason: 'not_found', error: `Reminder '${reminderId}' not found` };
+    }
+
+    // 2. Reject cancelled reminders (per decision 4)
+    if (reminder.status === 'cancelled') {
+      return {
+        success: false,
+        reminder,
+        reason: 'inactive_reminder',
+        error: `Cannot reschedule cancelled reminder '${reminder.title}'. Please create a new reminder instead.`,
+      };
+    }
+
+    // 3. Past-due validation: new time must be in the future
+    const newTimestamp = newScheduledAt.getTime();
+    if (isNaN(newTimestamp) || newTimestamp <= Date.now()) {
+      return {
+        success: false,
+        reminder,
+        reason: 'past_due',
+        error: `Cannot reschedule to past time: ${newScheduledAt.toISOString()}`,
+      };
+    }
+
+    // 4. Ensure notification permissions
+    const perm = await this.ensurePermissions();
+    if (!perm.granted) {
+      const caps = getRuntimeCapabilities();
+      return {
+        success: false,
+        reminder,
+        reason: perm.status === 'unsupported_environment' ? 'unsupported_environment' : 'permission_denied',
+        error:
+          perm.status === 'unsupported_environment'
+            ? (caps.localNotificationsUnsupportedReason ?? 'Local notifications are not supported in this environment.')
+            : 'Notification permission is denied by the user.',
+      };
+    }
+
+    const mod = this.getModule();
+    if (!mod) {
+      return {
+        success: false,
+        reminder,
+        reason: 'unsupported_environment',
+        error: 'Notification module is unavailable in this environment',
+      };
+    }
+
+    // 5. Schedule new OS notification FIRST
+    let newOsNotificationId: string;
+    try {
+      newOsNotificationId = await mod.scheduleNotificationAsync({
+        content: {
+          title: reminder.title,
+          body: reminder.body ?? undefined,
+          data: {
+            reminderId: reminder.id,
+            source: 'personal-ai-assistant',
+          },
+          sound: true,
+        },
+        trigger: {
+          type: 'date' as any,
+          date: newScheduledAt,
+        },
+      });
+    } catch (scheduleErr) {
+      // Native scheduling failed: original reminder and original notification intact
+      return {
+        success: false,
+        reminder,
+        reason: 'scheduling_failed',
+        error: `Native scheduling failed: ${scheduleErr instanceof Error ? scheduleErr.message : String(scheduleErr)}`,
+      };
+    }
+
+    // 6. Update SQLite record with rollback protection
+    const oldNotificationId = reminder.notification_id;
+    try {
+      const updated = await this.reminderRepo.update(reminder.id, {
+        scheduled_at: newScheduledAt.toISOString(),
+        status: 'active',
+        notification_id: newOsNotificationId,
+      });
+
+      if (!updated) {
+        throw new Error('Database update returned null');
+      }
+
+      // 7. Success! Clean up old OS notification if present
+      if (oldNotificationId && oldNotificationId !== newOsNotificationId) {
+        try {
+          await mod.cancelScheduledNotificationAsync(oldNotificationId);
+        } catch {
+          // If cancelling old notification fails, reconciliation will clean it up since DB now has newOsNotificationId
+        }
+      }
+
+      return {
+        success: true,
+        reminder: updated,
+        notificationId: newOsNotificationId,
+      };
+    } catch (dbErr) {
+      // ROLLBACK: Cancel the newly scheduled OS notification!
+      let rollbackSucceeded = false;
+      try {
+        await mod.cancelScheduledNotificationAsync(newOsNotificationId);
+        rollbackSucceeded = true;
+      } catch {
+        // Rollback failed
+      }
+
+      return {
+        success: false,
+        reminder,
+        reason: 'scheduling_failed',
+        error: rollbackSucceeded
+          ? `Failed to update database for rescheduled reminder: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}. Reverted new notification.`
+          : `CRITICAL: Failed to update database AND new notification rollback failed (${newOsNotificationId}).`,
+      };
+    }
+  }
+
+  /**
    * Cancels a reminder and its pending OS notification.
    */
   public async cancelReminder(reminderId: string): Promise<CancelReminderNotificationResult> {
