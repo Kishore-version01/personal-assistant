@@ -1,0 +1,356 @@
+[
+  {
+    "id": "PRIM-INTERVAL-VALID",
+    "category": "primitive",
+    "primitive": "interval",
+    "description": "Valid half-open interval creation",
+    "input": {
+      "start": "2026-03-02T09:00:00Z",
+      "end": "2026-03-02T10:00:00Z",
+      "label": "Work"
+    },
+    "expected": {
+      "start": "2026-03-02T09:00:00Z",
+      "end": "2026-03-02T10:00:00Z",
+      "duration_mins": 60,
+      "label": "Work"
+    }
+  },
+  {
+    "id": "PRIM-OVERLAP-NORMAL",
+    "category": "primitive",
+    "primitive": "overlap",
+    "description": "Overlapping intervals intersect",
+    "input": {
+      "a": {
+        "start": "2026-03-02T09:00:00Z",
+        "end": "2026-03-02T10:30:00Z"
+      },
+      "b": {
+        "start": "2026-03-02T10:00:00Z",
+        "end": "2026-03-02T11:00:00Z"
+      }
+    },
+    "expected": {
+      "overlaps": true
+    }
+  },
+  {
+    "id": "PRIM-OVERLAP-DISJOINT",
+    "category": "primitive",
+    "primitive": "overlap",
+    "description": "Disjoint intervals with gap do not overlap",
+    "input": {
+      "a": {
+        "start": "2026-03-02T09:00:00Z",
+        "end": "2026-03-02T10:00:00Z"
+      },
+      "b": {
+        "start": "2026-03-02T10:30:00Z",
+        "end": "2026-03-02T11:30:00Z"
+      }
+    },
+    "expected": {
+      "overlaps": false
+    }
+  },
+  {
+    "id": "PRIM-OVERLAP-ADJACENT",
+    "category": "primitive",
+    "primitive": "overlap",
+    "description": "Adjacent intervals touching at boundary do not overlap",
+    "input": {
+      "a": {
+        "start": "2026-03-02T09:00:00Z",
+        "end": "2026-03-02T10:00:00Z"
+      },
+      "b": {
+        "start": "2026-03-02T10:00:00Z",
+        "end": "2026-03-02T11:00:00Z"
+      }
+    },
+    "expected": {
+      "overlaps": false
+    }
+  },
+  {
+    "id": "PRIM-OVERLAP-NESTED",
+    "category": "primitive",
+    "primitive": "overlap",
+    "description": "Contained interval overlaps parent",
+    "input": {
+      "a": {
+        "start": "2026-03-02T09:00:00Z",
+        "end": "2026-03-02T12:00:00Z"
+      },
+      "b": {
+        "start": "2026-03-02T10:00:00Z",
+        "end": "2026-03-02T11:00:00Z"
+      }
+    },
+    "expected": {
+      "overlaps": true
+    }
+  },
+  {
+    "id": "PRIM-OVERLAP-IDENTICAL",
+    "category": "primitive",
+    "primitive": "overlap",
+    "description": "Identical intervals overlap",
+    "input": {
+      "a": {
+        "start": "2026-03-02T09:00:00Z",
+        "end": "2026-03-02T10:00:00Z"
+      },
+      "b": {
+        "start": "2026-03-02T09:00:00Z",
+        "end": "2026-03-02T10:00:00Z"
+      }
+    },
+    "expected": {
+      "overlaps": true
+    }
+  },
+  {
+    "id": "PRIM-MERGE-OVERLAPPING",
+    "category": "primitive",
+    "primitive": "merge",
+    "description": "Merge overlapping intervals into single continuous block",
+    "input": {
+      "intervals": [
+        {
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:30:00Z"
+        },
+        {
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "merged": [
+        {
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T11:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "id": "PRIM-MERGE-ADJACENT",
+    "category": "primitive",
+    "primitive": "merge",
+    "description": "Merge adjacent intervals touching at boundary",
+    "input": {
+      "intervals": [
+        {
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z"
+        },
+        {
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "merged": [
+        {
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T11:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "id": "PRIM-MERGE-DISJOINT",
+    "category": "primitive",
+    "primitive": "merge",
+    "description": "Disjoint intervals remain separate after merge",
+    "input": {
+      "intervals": [
+        {
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z"
+        },
+        {
+          "start": "2026-03-02T10:30:00Z",
+          "end": "2026-03-02T11:30:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "merged": [
+        {
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z"
+        },
+        {
+          "start": "2026-03-02T10:30:00Z",
+          "end": "2026-03-02T11:30:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "id": "PRIM-SLOTS-STANDARD",
+    "category": "primitive",
+    "primitive": "available_slots",
+    "description": "Find free slots between busy blocks",
+    "input": {
+      "day_start": "2026-03-02T08:00:00Z",
+      "day_end": "2026-03-02T18:00:00Z",
+      "occupied": [
+        {
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z"
+        },
+        {
+          "start": "2026-03-02T13:00:00Z",
+          "end": "2026-03-02T14:00:00Z"
+        }
+      ],
+      "min_duration_mins": 30
+    },
+    "expected": {
+      "slots": [
+        {
+          "start": "2026-03-02T08:00:00Z",
+          "end": "2026-03-02T10:00:00Z"
+        },
+        {
+          "start": "2026-03-02T11:00:00Z",
+          "end": "2026-03-02T13:00:00Z"
+        },
+        {
+          "start": "2026-03-02T14:00:00Z",
+          "end": "2026-03-02T18:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "id": "PRIM-SLOTS-MIN-DURATION-FILTER",
+    "category": "primitive",
+    "primitive": "available_slots",
+    "description": "Filter out slots shorter than min_duration_mins (20m slot dropped)",
+    "input": {
+      "day_start": "2026-03-02T09:00:00Z",
+      "day_end": "2026-03-02T12:00:00Z",
+      "occupied": [
+        {
+          "start": "2026-03-02T09:20:00Z",
+          "end": "2026-03-02T11:00:00Z"
+        }
+      ],
+      "min_duration_mins": 30
+    },
+    "expected": {
+      "slots": [
+        {
+          "start": "2026-03-02T11:00:00Z",
+          "end": "2026-03-02T12:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "id": "PRIM-SLOTS-CLIPPED-EVENT",
+    "category": "primitive",
+    "primitive": "available_slots",
+    "description": "Events extending past window boundaries are clipped",
+    "input": {
+      "day_start": "2026-03-02T09:00:00Z",
+      "day_end": "2026-03-02T17:00:00Z",
+      "occupied": [
+        {
+          "start": "2026-03-02T08:00:00Z",
+          "end": "2026-03-02T10:00:00Z"
+        },
+        {
+          "start": "2026-03-02T16:00:00Z",
+          "end": "2026-03-02T18:00:00Z"
+        }
+      ],
+      "min_duration_mins": 30
+    },
+    "expected": {
+      "slots": [
+        {
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T16:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "id": "PRIM-SLOTS-EMPTY-CALENDAR",
+    "category": "primitive",
+    "primitive": "available_slots",
+    "description": "Empty calendar returns entire window as free slot",
+    "input": {
+      "day_start": "2026-03-02T09:00:00Z",
+      "day_end": "2026-03-02T17:00:00Z",
+      "occupied": [],
+      "min_duration_mins": 30
+    },
+    "expected": {
+      "slots": [
+        {
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T17:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "id": "PRIM-SLOTS-FULLY-OCCUPIED",
+    "category": "primitive",
+    "primitive": "available_slots",
+    "description": "Fully occupied window returns zero free slots",
+    "input": {
+      "day_start": "2026-03-02T09:00:00Z",
+      "day_end": "2026-03-02T17:00:00Z",
+      "occupied": [
+        {
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T17:00:00Z"
+        }
+      ],
+      "min_duration_mins": 30
+    },
+    "expected": {
+      "slots": []
+    }
+  },
+  {
+    "id": "PRIM-SLOTS-EVENT-OUTSIDE-WINDOW",
+    "category": "primitive",
+    "primitive": "available_slots",
+    "description": "Events outside window do not constrain free slots",
+    "input": {
+      "day_start": "2026-03-02T09:00:00Z",
+      "day_end": "2026-03-02T17:00:00Z",
+      "occupied": [
+        {
+          "start": "2026-03-02T06:00:00Z",
+          "end": "2026-03-02T08:00:00Z"
+        },
+        {
+          "start": "2026-03-02T18:00:00Z",
+          "end": "2026-03-02T20:00:00Z"
+        }
+      ],
+      "min_duration_mins": 30
+    },
+    "expected": {
+      "slots": [
+        {
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T17:00:00Z"
+        }
+      ]
+    }
+  }
+]

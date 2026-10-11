@@ -1,0 +1,178 @@
+[
+  {
+    "id": "ERR-NAIVE-PLANNING-START",
+    "category": "error",
+    "description": "planning_start without timezone offset is rejected",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "T",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": []
+    },
+    "expected_error": "NAIVE_DATETIME",
+    "error_message": "planning_start must be a timezone-aware datetime."
+  },
+  {
+    "id": "ERR-NAIVE-PLANNING-END",
+    "category": "error",
+    "description": "planning_end without timezone offset is rejected",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00",
+      "goals": [
+        {
+          "task_name": "T",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": []
+    },
+    "expected_error": "NAIVE_DATETIME",
+    "error_message": "planning_end must be a timezone-aware datetime."
+  },
+  {
+    "id": "ERR-INVERTED-WINDOW",
+    "category": "error",
+    "description": "planning_end before or equal to planning_start is rejected",
+    "input": {
+      "planning_start": "2026-03-02T17:00:00+00:00",
+      "planning_end": "2026-03-02T09:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "T",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": []
+    },
+    "expected_error": "INVERTED_WINDOW",
+    "error_message": "planning_end (2026-03-02 09:00:00+00:00) must be strictly after planning_start (2026-03-02 17:00:00+00:00)."
+  },
+  {
+    "id": "ERR-MISMATCHED-WINDOW-OFFSETS",
+    "category": "error",
+    "description": "planning_start and planning_end with differing UTC offsets are rejected",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "T",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": []
+    },
+    "expected_error": "INCOMPATIBLE_OFFSETS",
+    "error_message": "planning_start and planning_end must have compatible timezone offsets."
+  },
+  {
+    "id": "ERR-MISMATCHED-OCCUPIED-OFFSET",
+    "category": "error",
+    "description": "Occupied interval with differing UTC offset from planning_start is rejected",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "T",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T10:00:00+05:30",
+          "end": "2026-03-02T11:00:00+05:30"
+        }
+      ]
+    },
+    "expected_error": "INCOMPATIBLE_OFFSETS",
+    "error_message": "Occupied interval [2026-03-02 10:00:00+05:30, 2026-03-02 11:00:00+05:30) has incompatible timezone offset (5:30:00) with planning start (0:00:00)."
+  },
+  {
+    "id": "ERR-EMPTY-GOALS",
+    "category": "error",
+    "description": "Intent with zero schedule goals is rejected",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [],
+      "constraints": [],
+      "occupied_intervals": []
+    },
+    "expected_error": "EMPTY_GOALS",
+    "error_message": "ExtractedPlanningIntent must contain at least one ScheduleGoal to solve."
+  },
+  {
+    "id": "ERR-INTERVAL-ZERO-LENGTH",
+    "category": "error",
+    "primitive": "interval",
+    "description": "TimeInterval with end == start is rejected",
+    "input": {
+      "start": "2026-03-02T09:00:00Z",
+      "end": "2026-03-02T09:00:00Z"
+    },
+    "expected_error": "INVALID_INTERVAL",
+    "error_message": "TimeInterval end (2026-03-02 09:00:00+00:00) must be strictly after start (2026-03-02 09:00:00+00:00)."
+  },
+  {
+    "id": "ERR-INTERVAL-END-BEFORE-START",
+    "category": "error",
+    "primitive": "interval",
+    "description": "TimeInterval with end < start is rejected",
+    "input": {
+      "start": "2026-03-02T10:00:00Z",
+      "end": "2026-03-02T09:00:00Z"
+    },
+    "expected_error": "INVALID_INTERVAL",
+    "error_message": "TimeInterval end (2026-03-02 09:00:00+00:00) must be strictly after start (2026-03-02 10:00:00+00:00)."
+  },
+  {
+    "id": "ERR-SLOTS-INVERTED-WINDOW",
+    "category": "error",
+    "primitive": "available_slots",
+    "description": "find_available_slots with day_end <= day_start is rejected",
+    "input": {
+      "day_start": "2026-03-02T17:00:00Z",
+      "day_end": "2026-03-02T09:00:00Z",
+      "occupied": [],
+      "min_duration_mins": 30
+    },
+    "expected_error": "INVERTED_WINDOW",
+    "error_message": "day_end (2026-03-02 09:00:00+00:00) must be strictly after day_start (2026-03-02 17:00:00+00:00)."
+  },
+  {
+    "id": "ERR-SLOTS-NEGATIVE-MIN-DURATION",
+    "category": "error",
+    "primitive": "available_slots",
+    "description": "find_available_slots with min_duration_mins < 0 is rejected",
+    "input": {
+      "day_start": "2026-03-02T09:00:00Z",
+      "day_end": "2026-03-02T17:00:00Z",
+      "occupied": [],
+      "min_duration_mins": -5
+    },
+    "expected_error": "NEGATIVE_DURATION",
+    "error_message": "min_duration_mins must be non-negative, got -5."
+  }
+]

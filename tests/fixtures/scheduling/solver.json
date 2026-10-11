@@ -1,0 +1,2343 @@
+[
+  {
+    "id": "SOLV-EXACT-FIT",
+    "category": "solver",
+    "description": "Single goal fits completely into available window",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T11:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Maths",
+          "target_duration_mins": 120,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Maths",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 120
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-PARTIAL-SHORTFALL",
+    "category": "solver",
+    "description": "Goal target exceeds window duration resulting in shortfall warning",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T10:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Deep Work",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Deep Work",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 120,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'Deep Work'. Requested 120 mins, allocated 60 mins (shortfall of 60 mins).",
+        "Schedule proposal is infeasible: requested 120 mins total, allocated 60 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-NO-AVAILABLE-TIME",
+    "category": "solver",
+    "description": "Window completely occupied allocates zero minutes",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Reading",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T09:00:00+00:00",
+          "end": "2026-03-02T17:00:00+00:00",
+          "label": "All Day Busy"
+        }
+      ],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [],
+      "allocated_mins": 0,
+      "target_mins": 60,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'Reading'. Requested 60 mins, allocated 0 mins (shortfall of 60 mins).",
+        "Schedule proposal is infeasible: requested 60 mins total, allocated 0 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-PRIORITY-ORDER",
+    "category": "solver",
+    "description": "High priority goal allocated before medium and low goals",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T11:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "LowTask",
+          "target_duration_mins": 60,
+          "priority": "LOW",
+          "preferred_time_of_day": "ANY"
+        },
+        {
+          "task_name": "HighTask",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        },
+        {
+          "task_name": "MedTask",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "HighTask",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "MedTask",
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 180,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'LowTask'. Requested 60 mins, allocated 0 mins (shortfall of 60 mins).",
+        "Schedule proposal is infeasible: requested 180 mins total, allocated 120 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-SAME-PRIORITY-INPUT-ORDER",
+    "category": "solver",
+    "description": "Goals with identical priority preserve input sequence",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T11:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "FirstMed",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        },
+        {
+          "task_name": "SecondMed",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "FirstMed",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "SecondMed",
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-SESSION-MAX-SPLIT",
+    "category": "solver",
+    "description": "Goal exceeding max_session_mins splits into multiple sessions",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T13:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Project",
+          "target_duration_mins": 180,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Project",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 120
+        },
+        {
+          "task_name": "Project",
+          "start": "2026-03-02T11:00:00Z",
+          "end": "2026-03-02T12:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 180,
+      "target_mins": 180,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-SESSION-EXACT-REMAINDER-BYPASS",
+    "category": "solver",
+    "description": "Exact remainder allocates even when smaller than min_session_mins",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T13:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "ShortRemainder",
+          "target_duration_mins": 140,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 30
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "ShortRemainder",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 120
+        },
+        {
+          "task_name": "ShortRemainder",
+          "start": "2026-03-02T11:00:00Z",
+          "end": "2026-03-02T11:20:00Z",
+          "duration_mins": 20
+        }
+      ],
+      "allocated_mins": 140,
+      "target_mins": 140,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-SESSION-SUB-MIN-SKIPPED",
+    "category": "solver",
+    "description": "Slot smaller than min_session_mins is skipped when not exact remainder",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T12:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Study",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T09:10:00+00:00",
+          "end": "2026-03-02T10:00:00+00:00"
+        }
+      ],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Study",
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OCCUPIED-AVOIDANCE",
+    "category": "solver",
+    "description": "Sessions strictly avoid occupied calendar commitments",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T12:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Homework",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T09:00:00+00:00",
+          "end": "2026-03-02T10:00:00+00:00",
+          "label": "Meeting"
+        }
+      ],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Homework",
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OCCUPIED-TOUCHING",
+    "category": "solver",
+    "description": "Session starts immediately when occupied interval ends",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T11:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Task",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T09:00:00+00:00",
+          "end": "2026-03-02T10:00:00+00:00"
+        }
+      ],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Task",
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OCCUPIED-ADJACENT-MERGED",
+    "category": "solver",
+    "description": "Adjacent occupied intervals passed to solver are merged seamlessly",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T13:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Focus",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T09:00:00+00:00",
+          "end": "2026-03-02T10:00:00+00:00"
+        },
+        {
+          "start": "2026-03-02T10:00:00+00:00",
+          "end": "2026-03-02T11:00:00+00:00"
+        }
+      ],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Focus",
+          "start": "2026-03-02T11:00:00Z",
+          "end": "2026-03-02T12:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-DEADLINE-FUTURE",
+    "category": "solver",
+    "description": "Session allocates strictly before future hard deadline",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Essay",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "HARD_DEADLINE",
+          "parameters": {
+            "deadline": "2026-03-02T11:00:00+00:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Essay",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 120
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-DEADLINE-EQUALS-PLANNING-END",
+    "category": "solver",
+    "description": "Deadline exactly at planning_end is valid and bounds sessions",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T12:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Review",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "HARD_DEADLINE",
+          "parameters": {
+            "deadline": "2026-03-02T12:00:00+00:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Review",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-DEADLINE-TASK-SCOPED-PRECEDENCE",
+    "category": "solver",
+    "description": "Task-scoped deadline overrides global __ALL__ deadline for that task",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "UrgentTask",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        },
+        {
+          "task_name": "NormalTask",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "HARD_DEADLINE",
+          "parameters": {
+            "target_task": "UrgentTask",
+            "deadline": "2026-03-02T10:00:00+00:00"
+          }
+        },
+        {
+          "constraint_type": "HARD_DEADLINE",
+          "parameters": {
+            "deadline": "2026-03-02T15:00:00+00:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "UrgentTask",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "NormalTask",
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-UNAVAILABLE-ABSOLUTE",
+    "category": "solver",
+    "description": "Explicit start/end unavailable window blocks allocation",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T12:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Coding",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "UNAVAILABLE_WINDOW",
+          "parameters": {
+            "start": "2026-03-02T09:00:00+00:00",
+            "end": "2026-03-02T10:00:00+00:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Coding",
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-WEEKDAY-PARTIALLY-OUTSIDE",
+    "category": "solver",
+    "description": "Weekday unavailable window clipped to planning window boundary",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T12:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Gym",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "UNAVAILABLE_WINDOW",
+          "parameters": {
+            "day": "Monday",
+            "start": "11:00",
+            "end": "14:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Gym",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-MIN-BREAK-NO-TRAILING",
+    "category": "solver",
+    "description": "Minimum break enforced between sessions, but none after last session",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T12:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Task1",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        },
+        {
+          "task_name": "Task2",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "MIN_BREAK_MINS",
+          "parameters": {
+            "minutes": 15
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Task1",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "Task2",
+          "start": "2026-03-02T10:15:00Z",
+          "end": "2026-03-02T11:15:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-CUTOFF-EQUALS-SESSION-END",
+    "category": "solver",
+    "description": "Session finishes exactly at cutoff boundary",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Work",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "CUTOFF_TIME",
+          "parameters": {
+            "cutoff": "10:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Work",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-MAX-DAILY-SINGLE-DAY",
+    "category": "solver",
+    "description": "Max daily minutes limits total daily allocation",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Study",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "MAX_DAILY_MINS",
+          "parameters": {
+            "minutes": 60
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Study",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 120,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'Study'. Requested 120 mins, allocated 60 mins (shortfall of 60 mins).",
+        "Schedule proposal is infeasible: requested 120 mins total, allocated 60 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-COMBINED-CONSTRAINTS",
+    "category": "solver",
+    "description": "Interaction of break, daily max, cutoff, and priorities",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "A",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        },
+        {
+          "task_name": "B",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "MIN_BREAK_MINS",
+          "parameters": {
+            "minutes": 15
+          }
+        },
+        {
+          "constraint_type": "CUTOFF_TIME",
+          "parameters": {
+            "cutoff": "12:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "A",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "B",
+          "start": "2026-03-02T10:15:00Z",
+          "end": "2026-03-02T11:15:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-COLLISION-BREAKS-MAX",
+    "category": "solver",
+    "description": "Multiple MIN_BREAK_MINS resolve by taking maximum (30m wins over 15m)",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T13:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "T1",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        },
+        {
+          "task_name": "T2",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "MIN_BREAK_MINS",
+          "parameters": {
+            "minutes": 15
+          }
+        },
+        {
+          "constraint_type": "MIN_BREAK_MINS",
+          "parameters": {
+            "minutes": 30
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "T1",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "T2",
+          "start": "2026-03-02T10:30:00Z",
+          "end": "2026-03-02T11:30:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-COLLISION-DAILY-MIN",
+    "category": "solver",
+    "description": "Multiple MAX_DAILY_MINS resolve by taking minimum (60m wins over 90m)",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "T",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "MAX_DAILY_MINS",
+          "parameters": {
+            "minutes": 90
+          }
+        },
+        {
+          "constraint_type": "MAX_DAILY_MINS",
+          "parameters": {
+            "minutes": 60
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "T",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 120,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'T'. Requested 120 mins, allocated 60 mins (shortfall of 60 mins).",
+        "Schedule proposal is infeasible: requested 120 mins total, allocated 60 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-COLLISION-CUTOFF-LAST",
+    "category": "solver",
+    "description": "Multiple CUTOFF_TIME resolve with last one winning (11:00 overrides 10:00)",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "T",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "CUTOFF_TIME",
+          "parameters": {
+            "cutoff": "10:00"
+          }
+        },
+        {
+          "constraint_type": "CUTOFF_TIME",
+          "parameters": {
+            "cutoff": "11:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "T",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 120
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-COLLISION-DEADLINE-LAST",
+    "category": "solver",
+    "description": "Multiple HARD_DEADLINE for same target resolve with last one winning",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "T",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "HARD_DEADLINE",
+          "parameters": {
+            "deadline": "2026-03-02T10:00:00+00:00"
+          }
+        },
+        {
+          "constraint_type": "HARD_DEADLINE",
+          "parameters": {
+            "deadline": "2026-03-02T11:00:00+00:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "T",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 120
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-THREE-GOALS-COMPETING",
+    "category": "solver",
+    "description": "Three goals competing for limited window slots",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T11:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "GoalA",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        },
+        {
+          "task_name": "GoalB",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        },
+        {
+          "task_name": "GoalC",
+          "target_duration_mins": 60,
+          "priority": "LOW",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "GoalA",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "GoalB",
+          "start": "2026-03-02T10:00:00Z",
+          "end": "2026-03-02T11:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 180,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'GoalC'. Requested 60 mins, allocated 0 mins (shortfall of 60 mins).",
+        "Schedule proposal is infeasible: requested 180 mins total, allocated 120 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-SUB-MINUTE-TRUNCATION",
+    "category": "solver",
+    "description": "Sub-minute window duration truncated to whole integer minutes",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T12:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "TruncTask",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T10:30:45+00:00",
+          "end": "2026-03-02T12:00:00+00:00"
+        }
+      ],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "TruncTask",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:30:00Z",
+          "duration_mins": 90
+        }
+      ],
+      "allocated_mins": 90,
+      "target_mins": 120,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'TruncTask'. Requested 120 mins, allocated 90 mins (shortfall of 30 mins).",
+        "Schedule proposal is infeasible: requested 120 mins total, allocated 90 mins (overall shortfall of 30 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-DETERMINISM",
+    "category": "solver",
+    "description": "Identical inputs produce strictly identical outputs",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T12:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "DetTask",
+          "target_duration_mins": 60,
+          "priority": "MEDIUM",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "DetTask",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-Z-PREF-MORNING",
+    "category": "solver",
+    "description": "Morning preference respected at offset +00:00",
+    "input": {
+      "planning_start": "2026-03-02T06:00:00+00:00",
+      "planning_end": "2026-03-02T18:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "MorningRoutine",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "MORNING"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "MorningRoutine",
+          "start": "2026-03-02T06:00:00Z",
+          "end": "2026-03-02T07:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-Z-PREF-AFTERNOON",
+    "category": "solver",
+    "description": "Afternoon preference respected at offset +00:00",
+    "input": {
+      "planning_start": "2026-03-02T06:00:00+00:00",
+      "planning_end": "2026-03-02T18:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "AfternoonFocus",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "AFTERNOON"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "AfternoonFocus",
+          "start": "2026-03-02T12:00:00Z",
+          "end": "2026-03-02T13:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-Z-PREF-EVENING",
+    "category": "solver",
+    "description": "Evening preference respected at offset +00:00",
+    "input": {
+      "planning_start": "2026-03-02T12:00:00+00:00",
+      "planning_end": "2026-03-02T22:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "EveningWrapup",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "EVENING"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "EveningWrapup",
+          "start": "2026-03-02T17:00:00Z",
+          "end": "2026-03-02T18:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-Z-PREF-FALLBACK",
+    "category": "solver",
+    "description": "Preferred window shortfall falls back outside with warning at offset +00:00",
+    "input": {
+      "planning_start": "2026-03-02T06:00:00+00:00",
+      "planning_end": "2026-03-02T18:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "Study",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "MORNING"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T06:30:00+00:00",
+          "end": "2026-03-02T12:00:00+00:00"
+        }
+      ],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Study",
+          "start": "2026-03-02T06:00:00Z",
+          "end": "2026-03-02T06:30:00Z",
+          "duration_mins": 30
+        },
+        {
+          "task_name": "Study",
+          "start": "2026-03-02T12:00:00Z",
+          "end": "2026-03-02T12:30:00Z",
+          "duration_mins": 30
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": [
+        "Preferred morning availability was insufficient for 'Study'; some time was allocated outside the preferred period."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-Z-CUTOFF",
+    "category": "solver",
+    "description": "Cutoff time evaluated in local timezone +00:00",
+    "input": {
+      "planning_start": "2026-03-02T16:00:00+00:00",
+      "planning_end": "2026-03-02T21:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "AfterHours",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "CUTOFF_TIME",
+          "parameters": {
+            "cutoff": "17:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "AfterHours",
+          "start": "2026-03-02T16:00:00Z",
+          "end": "2026-03-02T17:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 120,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'AfterHours'. Requested 120 mins, allocated 60 mins (shortfall of 60 mins).",
+        "Schedule proposal is infeasible: requested 120 mins total, allocated 60 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-Z-MAX-DAILY-MULTI-DAY",
+    "category": "solver",
+    "description": "Max daily minutes rollover across local date boundary at offset +00:00",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-03T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "MultiDayGoal",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "MAX_DAILY_MINS",
+          "parameters": {
+            "minutes": 60
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "MultiDayGoal",
+          "start": "2026-03-02T09:00:00Z",
+          "end": "2026-03-02T10:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "MultiDayGoal",
+          "start": "2026-03-03T00:00:00Z",
+          "end": "2026-03-03T01:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-Z-WEEKDAY-WINDOW",
+    "category": "solver",
+    "description": "Weekday window calculated using local date and time at offset +00:00",
+    "input": {
+      "planning_start": "2026-03-02T16:00:00+00:00",
+      "planning_end": "2026-03-02T23:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "TaskOnMonday",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "UNAVAILABLE_WINDOW",
+          "parameters": {
+            "day": "Monday",
+            "start": "17:00",
+            "end": "22:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "TaskOnMonday",
+          "start": "2026-03-02T16:00:00Z",
+          "end": "2026-03-02T17:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-Z-DEADLINE-PASSED-WARNING",
+    "category": "solver",
+    "description": "Deadline passed warning formats datetime with local offset +00:00",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+00:00",
+      "planning_end": "2026-03-02T17:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "MissedDeadlineTask",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "HARD_DEADLINE",
+          "parameters": {
+            "deadline": "2026-03-02T08:00:00+00:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [],
+      "allocated_mins": 0,
+      "target_mins": 60,
+      "is_feasible": false,
+      "warnings": [
+        "Deadline 2026-03-02T08:00:00+00:00 for 'MissedDeadlineTask' is on or before planning start (2026-03-02T09:00:00+00:00). No time could be allocated.",
+        "Schedule proposal is infeasible: requested 60 mins total, allocated 0 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-Z-EVENING-MIDNIGHT-EDGE",
+    "category": "solver",
+    "description": "Evening allocation reaching towards midnight edge at offset +00:00",
+    "input": {
+      "planning_start": "2026-03-02T23:00:00+00:00",
+      "planning_end": "2026-03-03T02:00:00+00:00",
+      "goals": [
+        {
+          "task_name": "LateSession",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "LateSession",
+          "start": "2026-03-02T23:00:00Z",
+          "end": "2026-03-03T00:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "LateSession",
+          "start": "2026-03-03T00:00:00Z",
+          "end": "2026-03-03T01:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-IST-PREF-MORNING",
+    "category": "solver",
+    "description": "Morning preference respected at offset +05:30",
+    "input": {
+      "planning_start": "2026-03-02T06:00:00+05:30",
+      "planning_end": "2026-03-02T18:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "MorningRoutine",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "MORNING"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "MorningRoutine",
+          "start": "2026-03-02T00:30:00Z",
+          "end": "2026-03-02T01:30:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-IST-PREF-AFTERNOON",
+    "category": "solver",
+    "description": "Afternoon preference respected at offset +05:30",
+    "input": {
+      "planning_start": "2026-03-02T06:00:00+05:30",
+      "planning_end": "2026-03-02T18:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "AfternoonFocus",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "AFTERNOON"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "AfternoonFocus",
+          "start": "2026-03-02T06:30:00Z",
+          "end": "2026-03-02T07:30:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-IST-PREF-EVENING",
+    "category": "solver",
+    "description": "Evening preference respected at offset +05:30",
+    "input": {
+      "planning_start": "2026-03-02T12:00:00+05:30",
+      "planning_end": "2026-03-02T22:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "EveningWrapup",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "EVENING"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "EveningWrapup",
+          "start": "2026-03-02T11:30:00Z",
+          "end": "2026-03-02T12:30:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-IST-PREF-FALLBACK",
+    "category": "solver",
+    "description": "Preferred window shortfall falls back outside with warning at offset +05:30",
+    "input": {
+      "planning_start": "2026-03-02T06:00:00+05:30",
+      "planning_end": "2026-03-02T18:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "Study",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "MORNING"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T06:30:00+05:30",
+          "end": "2026-03-02T12:00:00+05:30"
+        }
+      ],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Study",
+          "start": "2026-03-02T00:30:00Z",
+          "end": "2026-03-02T01:00:00Z",
+          "duration_mins": 30
+        },
+        {
+          "task_name": "Study",
+          "start": "2026-03-02T06:30:00Z",
+          "end": "2026-03-02T07:00:00Z",
+          "duration_mins": 30
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": [
+        "Preferred morning availability was insufficient for 'Study'; some time was allocated outside the preferred period."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-IST-CUTOFF",
+    "category": "solver",
+    "description": "Cutoff time evaluated in local timezone +05:30",
+    "input": {
+      "planning_start": "2026-03-02T16:00:00+05:30",
+      "planning_end": "2026-03-02T21:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "AfterHours",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "CUTOFF_TIME",
+          "parameters": {
+            "cutoff": "17:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "AfterHours",
+          "start": "2026-03-02T10:30:00Z",
+          "end": "2026-03-02T11:30:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 120,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'AfterHours'. Requested 120 mins, allocated 60 mins (shortfall of 60 mins).",
+        "Schedule proposal is infeasible: requested 120 mins total, allocated 60 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-IST-MAX-DAILY-MULTI-DAY",
+    "category": "solver",
+    "description": "Max daily minutes rollover across local date boundary at offset +05:30",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+05:30",
+      "planning_end": "2026-03-03T17:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "MultiDayGoal",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "MAX_DAILY_MINS",
+          "parameters": {
+            "minutes": 60
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "MultiDayGoal",
+          "start": "2026-03-02T03:30:00Z",
+          "end": "2026-03-02T04:30:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "MultiDayGoal",
+          "start": "2026-03-02T18:30:00Z",
+          "end": "2026-03-02T19:30:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-IST-WEEKDAY-WINDOW",
+    "category": "solver",
+    "description": "Weekday window calculated using local date and time at offset +05:30",
+    "input": {
+      "planning_start": "2026-03-02T16:00:00+05:30",
+      "planning_end": "2026-03-02T23:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "TaskOnMonday",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "UNAVAILABLE_WINDOW",
+          "parameters": {
+            "day": "Monday",
+            "start": "17:00",
+            "end": "22:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "TaskOnMonday",
+          "start": "2026-03-02T10:30:00Z",
+          "end": "2026-03-02T11:30:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-IST-DEADLINE-PASSED-WARNING",
+    "category": "solver",
+    "description": "Deadline passed warning formats datetime with local offset +05:30",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00+05:30",
+      "planning_end": "2026-03-02T17:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "MissedDeadlineTask",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "HARD_DEADLINE",
+          "parameters": {
+            "deadline": "2026-03-02T08:00:00+05:30"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [],
+      "allocated_mins": 0,
+      "target_mins": 60,
+      "is_feasible": false,
+      "warnings": [
+        "Deadline 2026-03-02T08:00:00+05:30 for 'MissedDeadlineTask' is on or before planning start (2026-03-02T09:00:00+05:30). No time could be allocated.",
+        "Schedule proposal is infeasible: requested 60 mins total, allocated 0 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-IST-EVENING-MIDNIGHT-EDGE",
+    "category": "solver",
+    "description": "Evening allocation reaching towards midnight edge at offset +05:30",
+    "input": {
+      "planning_start": "2026-03-02T23:00:00+05:30",
+      "planning_end": "2026-03-03T02:00:00+05:30",
+      "goals": [
+        {
+          "task_name": "LateSession",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "LateSession",
+          "start": "2026-03-02T17:30:00Z",
+          "end": "2026-03-02T18:30:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "LateSession",
+          "start": "2026-03-02T18:30:00Z",
+          "end": "2026-03-02T19:30:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-EST-PREF-MORNING",
+    "category": "solver",
+    "description": "Morning preference respected at offset -05:00",
+    "input": {
+      "planning_start": "2026-03-02T06:00:00-05:00",
+      "planning_end": "2026-03-02T18:00:00-05:00",
+      "goals": [
+        {
+          "task_name": "MorningRoutine",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "MORNING"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "MorningRoutine",
+          "start": "2026-03-02T11:00:00Z",
+          "end": "2026-03-02T12:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-EST-PREF-AFTERNOON",
+    "category": "solver",
+    "description": "Afternoon preference respected at offset -05:00",
+    "input": {
+      "planning_start": "2026-03-02T06:00:00-05:00",
+      "planning_end": "2026-03-02T18:00:00-05:00",
+      "goals": [
+        {
+          "task_name": "AfternoonFocus",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "AFTERNOON"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "AfternoonFocus",
+          "start": "2026-03-02T17:00:00Z",
+          "end": "2026-03-02T18:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-EST-PREF-EVENING",
+    "category": "solver",
+    "description": "Evening preference respected at offset -05:00",
+    "input": {
+      "planning_start": "2026-03-02T12:00:00-05:00",
+      "planning_end": "2026-03-02T22:00:00-05:00",
+      "goals": [
+        {
+          "task_name": "EveningWrapup",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "EVENING"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "EveningWrapup",
+          "start": "2026-03-02T22:00:00Z",
+          "end": "2026-03-02T23:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-EST-PREF-FALLBACK",
+    "category": "solver",
+    "description": "Preferred window shortfall falls back outside with warning at offset -05:00",
+    "input": {
+      "planning_start": "2026-03-02T06:00:00-05:00",
+      "planning_end": "2026-03-02T18:00:00-05:00",
+      "goals": [
+        {
+          "task_name": "Study",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "MORNING"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [
+        {
+          "start": "2026-03-02T06:30:00-05:00",
+          "end": "2026-03-02T12:00:00-05:00"
+        }
+      ],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "Study",
+          "start": "2026-03-02T11:00:00Z",
+          "end": "2026-03-02T11:30:00Z",
+          "duration_mins": 30
+        },
+        {
+          "task_name": "Study",
+          "start": "2026-03-02T17:00:00Z",
+          "end": "2026-03-02T17:30:00Z",
+          "duration_mins": 30
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": [
+        "Preferred morning availability was insufficient for 'Study'; some time was allocated outside the preferred period."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-EST-CUTOFF",
+    "category": "solver",
+    "description": "Cutoff time evaluated in local timezone -05:00",
+    "input": {
+      "planning_start": "2026-03-02T16:00:00-05:00",
+      "planning_end": "2026-03-02T21:00:00-05:00",
+      "goals": [
+        {
+          "task_name": "AfterHours",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "CUTOFF_TIME",
+          "parameters": {
+            "cutoff": "17:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "AfterHours",
+          "start": "2026-03-02T21:00:00Z",
+          "end": "2026-03-02T22:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 120,
+      "is_feasible": false,
+      "warnings": [
+        "Could not fully schedule 'AfterHours'. Requested 120 mins, allocated 60 mins (shortfall of 60 mins).",
+        "Schedule proposal is infeasible: requested 120 mins total, allocated 60 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-EST-MAX-DAILY-MULTI-DAY",
+    "category": "solver",
+    "description": "Max daily minutes rollover across local date boundary at offset -05:00",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00-05:00",
+      "planning_end": "2026-03-03T17:00:00-05:00",
+      "goals": [
+        {
+          "task_name": "MultiDayGoal",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "MAX_DAILY_MINS",
+          "parameters": {
+            "minutes": 60
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "MultiDayGoal",
+          "start": "2026-03-02T14:00:00Z",
+          "end": "2026-03-02T15:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "MultiDayGoal",
+          "start": "2026-03-03T05:00:00Z",
+          "end": "2026-03-03T06:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-EST-WEEKDAY-WINDOW",
+    "category": "solver",
+    "description": "Weekday window calculated using local date and time at offset -05:00",
+    "input": {
+      "planning_start": "2026-03-02T16:00:00-05:00",
+      "planning_end": "2026-03-02T23:00:00-05:00",
+      "goals": [
+        {
+          "task_name": "TaskOnMonday",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "UNAVAILABLE_WINDOW",
+          "parameters": {
+            "day": "Monday",
+            "start": "17:00",
+            "end": "22:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "TaskOnMonday",
+          "start": "2026-03-02T21:00:00Z",
+          "end": "2026-03-02T22:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 60,
+      "target_mins": 60,
+      "is_feasible": true,
+      "warnings": []
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-EST-DEADLINE-PASSED-WARNING",
+    "category": "solver",
+    "description": "Deadline passed warning formats datetime with local offset -05:00",
+    "input": {
+      "planning_start": "2026-03-02T09:00:00-05:00",
+      "planning_end": "2026-03-02T17:00:00-05:00",
+      "goals": [
+        {
+          "task_name": "MissedDeadlineTask",
+          "target_duration_mins": 60,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [
+        {
+          "constraint_type": "HARD_DEADLINE",
+          "parameters": {
+            "deadline": "2026-03-02T08:00:00-05:00"
+          }
+        }
+      ],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [],
+      "allocated_mins": 0,
+      "target_mins": 60,
+      "is_feasible": false,
+      "warnings": [
+        "Deadline 2026-03-02T08:00:00-05:00 for 'MissedDeadlineTask' is on or before planning start (2026-03-02T09:00:00-05:00). No time could be allocated.",
+        "Schedule proposal is infeasible: requested 60 mins total, allocated 0 mins (overall shortfall of 60 mins)."
+      ]
+    }
+  },
+  {
+    "id": "SOLV-OFFSET-EST-EVENING-MIDNIGHT-EDGE",
+    "category": "solver",
+    "description": "Evening allocation reaching towards midnight edge at offset -05:00",
+    "input": {
+      "planning_start": "2026-03-02T23:00:00-05:00",
+      "planning_end": "2026-03-03T02:00:00-05:00",
+      "goals": [
+        {
+          "task_name": "LateSession",
+          "target_duration_mins": 120,
+          "priority": "HIGH",
+          "preferred_time_of_day": "ANY"
+        }
+      ],
+      "constraints": [],
+      "occupied_intervals": [],
+      "max_session_mins": 120,
+      "min_session_mins": 15
+    },
+    "expected": {
+      "sessions": [
+        {
+          "task_name": "LateSession",
+          "start": "2026-03-03T04:00:00Z",
+          "end": "2026-03-03T05:00:00Z",
+          "duration_mins": 60
+        },
+        {
+          "task_name": "LateSession",
+          "start": "2026-03-03T05:00:00Z",
+          "end": "2026-03-03T06:00:00Z",
+          "duration_mins": 60
+        }
+      ],
+      "allocated_mins": 120,
+      "target_mins": 120,
+      "is_feasible": true,
+      "warnings": []
+    }
+  }
+]
