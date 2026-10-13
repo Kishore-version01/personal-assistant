@@ -105,7 +105,10 @@ export interface LocalReminder {
   updated_at: string; // ISO-8601 UTC
   notification_id: string | null; // OS notification identifier
   delivery_metadata: string | null; // JSON string for local delivery details
+  duration_mins?: number | null; // Optional session duration in minutes (nullable)
 }
+
+export type Reminder = LocalReminder;
 
 export interface CreateReminderInput {
   id?: string;
@@ -115,6 +118,7 @@ export interface CreateReminderInput {
   status?: ReminderStatus;
   notification_id?: string | null;
   delivery_metadata?: string | null;
+  duration_mins?: number | null;
 }
 
 export interface UpdateReminderInput {
@@ -124,6 +128,7 @@ export interface UpdateReminderInput {
   status?: ReminderStatus;
   notification_id?: string | null;
   delivery_metadata?: string | null;
+  duration_mins?: number | null;
 }
 
 export interface ReminderFilter {

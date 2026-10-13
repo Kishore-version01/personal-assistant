@@ -32,7 +32,10 @@ export class ReminderRepository {
   /**
    * Helper to check whether a reminder is past-due relative to a reference time.
    */
-  public static isPastDue(reminder: LocalReminder, referenceTime: Date = new Date()): boolean {
+  public static isPastDue(
+    reminder: { scheduled_at: string },
+    referenceTime: Date = new Date()
+  ): boolean {
     const scheduledTime = new Date(reminder.scheduled_at).getTime();
     return !isNaN(scheduledTime) && scheduledTime <= referenceTime.getTime();
   }
@@ -60,6 +63,16 @@ export class ReminderRepository {
       throw new Error(`Invalid reminder status: '${status}'. Must be one of: ${VALID_STATUSES.join(', ')}`);
     }
 
+    if (data.duration_mins !== undefined && data.duration_mins !== null) {
+      if (
+        typeof data.duration_mins !== 'number' ||
+        !Number.isInteger(data.duration_mins) ||
+        data.duration_mins <= 0
+      ) {
+        throw new Error(`Invalid duration_mins: '${data.duration_mins}'. Must be a positive integer or null.`);
+      }
+    }
+
     const db = await this.getDb();
     const id = data.id?.trim() || generateId();
     const now = new Date().toISOString();
@@ -68,6 +81,8 @@ export class ReminderRepository {
     const body = data.body ?? null;
     const notificationId = data.notification_id ?? null;
     const deliveryMetadata = data.delivery_metadata ?? null;
+    const durationMins =
+      data.duration_mins !== undefined && data.duration_mins !== null ? data.duration_mins : null;
 
     // Duplicate ID protection: ensure ID does not already exist
     const existing = await this.getById(id);
@@ -77,9 +92,9 @@ export class ReminderRepository {
 
     await db.runAsync(
       `INSERT INTO local_reminders (
-        id, title, body, scheduled_at, status, created_at, updated_at, notification_id, delivery_metadata
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, data.title.trim(), body, normalizedScheduledAt, status, now, now, notificationId, deliveryMetadata]
+        id, title, body, scheduled_at, status, created_at, updated_at, notification_id, delivery_metadata, duration_mins
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, data.title.trim(), body, normalizedScheduledAt, status, now, now, notificationId, deliveryMetadata, durationMins]
     );
 
     return {
@@ -92,6 +107,7 @@ export class ReminderRepository {
       updated_at: now,
       notification_id: notificationId,
       delivery_metadata: deliveryMetadata,
+      duration_mins: durationMins,
     };
   }
 
@@ -102,12 +118,16 @@ export class ReminderRepository {
     if (!id || id.trim().length === 0) return null;
     const db = await this.getDb();
     const row = await db.getFirstAsync<LocalReminder>(
-      `SELECT id, title, body, scheduled_at, status, created_at, updated_at, notification_id, delivery_metadata
+      `SELECT id, title, body, scheduled_at, status, created_at, updated_at, notification_id, delivery_metadata, duration_mins
        FROM local_reminders
        WHERE id = ?`,
       [id.trim()]
     );
-    return row ?? null;
+    if (!row) return null;
+    return {
+      ...row,
+      duration_mins: row.duration_mins != null ? Number(row.duration_mins) : null,
+    };
   }
 
   /**
@@ -136,13 +156,17 @@ export class ReminderRepository {
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const query = `
-      SELECT id, title, body, scheduled_at, status, created_at, updated_at, notification_id, delivery_metadata
+      SELECT id, title, body, scheduled_at, status, created_at, updated_at, notification_id, delivery_metadata, duration_mins
       FROM local_reminders
       ${whereClause}
       ORDER BY scheduled_at ASC
     `;
 
-    return await db.getAllAsync<LocalReminder>(query, params);
+    const rows = await db.getAllAsync<LocalReminder>(query, params);
+    return rows.map((r) => ({
+      ...r,
+      duration_mins: r.duration_mins != null ? Number(r.duration_mins) : null,
+    }));
   }
 
   /**
@@ -209,6 +233,16 @@ export class ReminderRepository {
       throw new Error(`Invalid status: '${updates.status}'`);
     }
 
+    if (updates.duration_mins !== undefined && updates.duration_mins !== null) {
+      if (
+        typeof updates.duration_mins !== 'number' ||
+        !Number.isInteger(updates.duration_mins) ||
+        updates.duration_mins <= 0
+      ) {
+        throw new Error(`Invalid duration_mins: '${updates.duration_mins}'. Must be a positive integer or null.`);
+      }
+    }
+
     const now = new Date().toISOString();
     const newTitle = updates.title !== undefined ? updates.title.trim() : existing.title;
     const newBody = updates.body !== undefined ? updates.body : existing.body;
@@ -221,12 +255,14 @@ export class ReminderRepository {
       updates.notification_id !== undefined ? updates.notification_id : existing.notification_id;
     const newDeliveryMetadata =
       updates.delivery_metadata !== undefined ? updates.delivery_metadata : existing.delivery_metadata;
+    const newDurationMins =
+      updates.duration_mins !== undefined ? updates.duration_mins : existing.duration_mins;
 
     await db.runAsync(
       `UPDATE local_reminders
-       SET title = ?, body = ?, scheduled_at = ?, status = ?, updated_at = ?, notification_id = ?, delivery_metadata = ?
+       SET title = ?, body = ?, scheduled_at = ?, status = ?, updated_at = ?, notification_id = ?, delivery_metadata = ?, duration_mins = ?
        WHERE id = ?`,
-      [newTitle, newBody, newScheduledAt, newStatus, now, newNotificationId, newDeliveryMetadata, id.trim()]
+      [newTitle, newBody, newScheduledAt, newStatus, now, newNotificationId, newDeliveryMetadata, newDurationMins, id.trim()]
     );
 
     return {
@@ -239,6 +275,7 @@ export class ReminderRepository {
       updated_at: now,
       notification_id: newNotificationId,
       delivery_metadata: newDeliveryMetadata,
+      duration_mins: newDurationMins,
     };
   }
 

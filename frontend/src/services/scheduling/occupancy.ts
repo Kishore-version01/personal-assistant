@@ -139,7 +139,7 @@ export function createReminderOccupancyAdapter(
       id: r.id,
       title: r.title,
       scheduled_at: r.scheduled_at,
-      duration_mins: (r as any).duration_mins,
+      duration_mins: r.duration_mins != null ? r.duration_mins : undefined,
       status: r.status,
     }));
   };
