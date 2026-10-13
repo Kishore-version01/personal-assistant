@@ -44,7 +44,7 @@ Configure `CLOUD_API_KEY` in your environment or `.env`. Authentication uses con
 
 ### 4. Security & Architecture Boundaries
 * **HTTPS Requirement:** In production deployment (e.g., Railway/fly.io), the API must sit behind TLS/HTTPS to protect the API key and scheduling payloads in transit.
-* **Gemini Credential Isolation:** `GEMINI_API_KEY` stays exclusively on the local machine where LLM reasoning occurs. The cloud API never receives LLM keys, raw reasoning prompts, or conversational context.
+* **Gemini Credential Isolation:** The mobile app calls Google's API directly from the device with a user-supplied key stored in secure storage (`expo-secure-store` via `SecureCredentialStore`). The key is never sent to a local backend machine or the cloud API, and the cloud API never receives LLM keys, raw reasoning prompts, or conversational context.
 * **Structured Payload Transmission:** The cloud API receives only structured, validated scheduling data (`CommitPlanRequest`), committing approved sessions atomically and idempotently.
 
 ## Cloud Scheduler & Atomic Session Claiming (Phase 3.4)
@@ -66,7 +66,7 @@ To prevent race conditions across multiple worker processes or containers:
 * **Stale Token Protection:** Releasing or modifying claimed sessions (`release_session_claim`) strictly verifies that the caller's `claim_token` matches the current record in the database. A zombie worker waking up after lease expiry is rejected with `StaleClaimError` and cannot overwrite newer work.
 
 ### 4. Scheduler Configuration & Startup
-Scheduler startup is governed by `CloudSettings` and the FastAPI lifespan manager in [`cloud/api/app.py`](file:///c:/Users/kk141/OneDrive/Desktop/Programs/PA/cloud/api/app.py):
+Scheduler startup is governed by `CloudSettings` and the FastAPI lifespan manager in [`cloud/api/app.py`](cloud/api/app.py):
 * `ENABLE_SCHEDULER` (bool, default `True`): Controls worker execution. Schedulers do not run when `ENVIRONMENT="test"`.
 * `SCHEDULER_POLL_INTERVAL_SECONDS` (float, default `5.0`): Polling interval frequency.
 * `SCHEDULER_BATCH_SIZE` (int, default `10`): Maximum sessions claimed per iteration.
@@ -85,7 +85,7 @@ ALTER TABLE scheduled_sessions
 CREATE INDEX IF NOT EXISTS idx_sessions_claim_lease
 ON scheduled_sessions (notification_status, claim_expires_at);
 ```
-and execute the stored procedures `claim_due_sessions` and `release_session_claim` from [`cloud/db/schema.sql`](file:///c:/Users/kk141/OneDrive/Desktop/Programs/PA/cloud/db/schema.sql).
+and execute the stored procedures `claim_due_sessions` and `release_session_claim` from [`cloud/db/schema.sql`](cloud/db/schema.sql).
 
 ### 6. Phase 3.5 — Notification Dispatcher & Delivery Lifecycle
 
@@ -98,12 +98,12 @@ Phase 3.5 introduces a reliable, provider-independent notification delivery pipe
 * `failed`: Terminal failure state (either permanent provider error or retry attempts exhausted). Terminal failed sessions are never claimed again.
 
 #### Provider Abstraction & Offline Fake Provider
-* [`NotificationProvider`](file:///c:/Users/kk141/OneDrive/Desktop/Programs/PA/cloud/notifications/provider.py): Abstract base class defining `async deliver(request: NotificationDeliveryRequest) -> NotificationDeliveryResult`.
-* [`FakeNotificationProvider`](file:///c:/Users/kk141/OneDrive/Desktop/Programs/PA/cloud/notifications/provider.py): Deterministic offline simulator capable of testing success, transient/retryable failure, permanent failure, timeouts, and ambiguous outcomes without external network requests or credentials.
+* [`NotificationProvider`](cloud/notifications/provider.py): Abstract base class defining `async deliver(request: NotificationDeliveryRequest) -> NotificationDeliveryResult`.
+* [`FakeNotificationProvider`](cloud/notifications/provider.py): Deterministic offline simulator capable of testing success, transient/retryable failure, permanent failure, timeouts, and ambiguous outcomes without external network requests or credentials.
 * **Production Fail-Closed Guarantee**: The fake provider is strictly prohibited in production. If `ENVIRONMENT="production"` and `NOTIFICATION_PROVIDER="fake"`, `get_notification_provider()` raises a runtime error, preventing accidental deployment without a real provider.
 
 #### Retry and Exponential Backoff Policy
-* Handled by [`RetryPolicy`](file:///c:/Users/kk141/OneDrive/Desktop/Programs/PA/cloud/notifications/dispatcher.py).
+* Handled by [`RetryPolicy`](cloud/notifications/dispatcher.py).
 * Configurable parameters: `max_attempts` (default 3), `initial_backoff_seconds` (default 10.0), `backoff_multiplier` (default 2.0), `max_backoff_seconds` (default 300.0).
 * Backoff calculation: `min(initial * (multiplier ** (attempt - 1)), max_backoff)`.
 * When a retryable error occurs, the session is reset to `pending` with `next_retry_at` set to `now + backoff`. It remains ineligible for claiming until `next_retry_at` is reached.
@@ -122,7 +122,7 @@ Phase 3.5 introduces a reliable, provider-independent notification delivery pipe
 * If a worker experiences a slow provider call and its lease expires, another worker may reclaim the session. When the original worker resumes, its mutation is rejected with `StaleClaimError`, ensuring it cannot overwrite newer owner state.
 
 #### Required Schema Migrations (for live PostgreSQL)
-Updating [`cloud/db/schema.sql`](file:///c:/Users/kk141/OneDrive/Desktop/Programs/PA/cloud/db/schema.sql) does not automatically modify existing databases. Run:
+Updating [`cloud/db/schema.sql`](cloud/db/schema.sql) does not automatically modify existing databases. Run:
 ```sql
 ALTER TABLE scheduled_sessions
     ADD COLUMN IF NOT EXISTS delivery_attempts INTEGER NOT NULL DEFAULT 0,
@@ -135,7 +135,7 @@ ALTER TABLE scheduled_sessions
 CREATE INDEX IF NOT EXISTS idx_sessions_retry
 ON scheduled_sessions (notification_status, next_retry_at);
 ```
-and execute the stored procedures `record_delivery_success`, `record_delivery_retry`, and `record_delivery_failure` from [`cloud/db/schema.sql`](file:///c:/Users/kk141/OneDrive/Desktop/Programs/PA/cloud/db/schema.sql).
+and execute the stored procedures `record_delivery_success`, `record_delivery_retry`, and `record_delivery_failure` from [`cloud/db/schema.sql`](cloud/db/schema.sql).
 
 ### 7. Phase 3.6 — Full Lifecycle End-to-End Integration & Recipient Data Flow
 
@@ -192,12 +192,12 @@ cloud: record_delivery_success() -> notification_status = 'delivered'
 * There is no secondary, unprotected read to fetch recipients after claiming, eliminating race conditions.
 
 #### Schema Migration Requirements (for live PostgreSQL)
-Updating [`cloud/db/schema.sql`](file:///c:/Users/kk141/OneDrive/Desktop/Programs/PA/cloud/db/schema.sql) does not automatically modify existing databases. For live Supabase/PostgreSQL instances, execute:
+Updating [`cloud/db/schema.sql`](cloud/db/schema.sql) does not automatically modify existing databases. For live Supabase/PostgreSQL instances, execute:
 ```sql
 ALTER TABLE scheduled_sessions
     ADD COLUMN IF NOT EXISTS recipient TEXT;
 ```
-and re-run the updated `commit_action_plan` and `claim_due_sessions` functions from [`cloud/db/schema.sql`](file:///c:/Users/kk141/OneDrive/Desktop/Programs/PA/cloud/db/schema.sql).
+and re-run the updated `commit_action_plan` and `claim_due_sessions` functions from [`cloud/db/schema.sql`](cloud/db/schema.sql).
 
 #### Running Offline Full-Lifecycle Integration Tests
 Run the dedicated Phase 3.6 integration suite:
@@ -212,3 +212,16 @@ pytest -v
 #### Outstanding Production Validations
 1. **Live Supabase PostgreSQL Verification**: Offline tests use `InMemorySessionRepository` and mocked Supabase RPC client calls. Testing against a live Supabase instance requires configuring valid `SUPABASE_URL` and `SUPABASE_KEY` credentials.
 2. **Real Mobile Device Push Transport**: The mobile client and production APNs / FCM push transports have not been implemented. Deliveries in this phase are verified via `FakeNotificationProvider` simulated delivery.
+
+## Known Limitations
+
+The following limitations have been verified directly in the codebase:
+
+* **Shared Cloud API Key (No Per-User Authentication)**: The cloud API verifies incoming requests against a single shared server-side secret (`CLOUD_API_KEY`) using `secrets.compare_digest`. There is no per-user authentication, user account model, or multi-tenant authorization (verified in `cloud/api/dependencies.py:24-52`).
+* **No Production Push Provider**: Only the offline simulation provider (`FakeNotificationProvider`) is implemented. No production mobile push transport (e.g. APNs, FCM, or Expo Push Service) exists in the cloud backend (verified in `cloud/notifications/provider.py:57-121`).
+* **Local SQLite Not Encrypted at Rest**: Application-level database encryption at rest (such as SQLCipher) is not implemented for the mobile application SQLite database; storage security relies solely on device-level OS application sandboxing (verified in `frontend/src/db/database.ts:39-53` and disclosed in `frontend/src/screens/SettingsScreen.tsx:587`).
+* **Android Local Notifications Verified Only with Mocks**: Android notification scheduling, permissions, and channels are tested exclusively via Jest mocks (`jest.mock('expo-notifications')`) without validation on physical Android hardware (verified in `frontend/src/__tests__/notifications.test.ts:10-40`).
+* **Cloud Commit Client Unreachable from UI**: While `CloudCommitClient` and `commitApprovedCloudProposal()` are implemented in frontend services, the mobile Chat UI approval flow handles cloud proposals by deferring them (`execution_status: 'deferred_to_phase_4_6'`) without calling `CloudCommitClient` (verified in `frontend/src/services/cloudCommitClient.ts:103`, `frontend/src/services/proposalExecutionService.ts:90-106, 263`, and `frontend/src/screens/ChatScreen.tsx:141-161`).
+* **Recurrence Is Python-Only**: Recurrence rules and calculation engines exist strictly in the Python backend (`local/math/recurrence.py:1-223`). No recurrence parsing, schema, or scheduling engine is implemented in the mobile TypeScript client (`frontend/src/`).
+* **Python Planning Extractor Requires an LLM**: The planning extractor (`extract_planning_intent`) requires an active `LLMProvider` instance to convert natural language queries into goals and constraints; no offline deterministic extractor fallback is available (verified in `local/agent/reasoning/extractor.py:192-235`).
+* **Python Solver Does Not Validate Session Duration Bounds**: The deterministic solver (`solve_schedule`) accepts `max_session_mins` and `min_session_mins` parameters without validating non-positive values or checking that `min_session_mins <= max_session_mins` (verified in `local/agent/reasoning/solver.py:246-270`).
