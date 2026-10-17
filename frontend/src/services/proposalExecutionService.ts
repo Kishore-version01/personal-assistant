@@ -121,14 +121,26 @@ export class ProposalExecutionService {
 
       for (const action of actions) {
         if (action.action_type === 'create_reminder' || action.action_type === 'create_scheduled_session') {
+          const expectedDuration =
+            action.action_type === 'create_scheduled_session'
+              ? (action.duration_mins ?? null)
+              : null;
+
           // A. Persistence via SQLite ReminderRepository with collision verification
           let reminder = await this.reminderRepo.getById(action.id);
           if (reminder) {
             const normalizedActionTime = new Date(action.scheduled_at).toISOString();
             const normalizedReminderTime = new Date(reminder.scheduled_at).toISOString();
-            if (reminder.title !== action.title || normalizedReminderTime !== normalizedActionTime) {
+            const normalizedActionDuration = expectedDuration;
+            const normalizedReminderDuration = reminder.duration_mins ?? null;
+
+            if (
+              reminder.title !== action.title ||
+              normalizedReminderTime !== normalizedActionTime ||
+              normalizedReminderDuration !== normalizedActionDuration
+            ) {
               throw new Error(
-                `Reminder collision: Existing reminder '${action.id}' parameters do not match action (title: '${reminder.title}' vs '${action.title}', scheduled_at: '${reminder.scheduled_at}' vs '${action.scheduled_at}').`
+                `Reminder collision: Existing reminder '${action.id}' parameters do not match action (title: '${reminder.title}' vs '${action.title}', scheduled_at: '${reminder.scheduled_at}' vs '${action.scheduled_at}', duration_mins: ${reminder.duration_mins} vs ${expectedDuration}).`
               );
             }
           } else {
@@ -137,6 +149,7 @@ export class ProposalExecutionService {
                 id: action.id,
                 title: action.title,
                 scheduled_at: action.scheduled_at,
+                duration_mins: expectedDuration,
                 status: 'active',
               });
             } catch (createErr) {
@@ -144,7 +157,14 @@ export class ProposalExecutionService {
               if (existing) {
                 const normalizedActionTime = new Date(action.scheduled_at).toISOString();
                 const normalizedExistingTime = new Date(existing.scheduled_at).toISOString();
-                if (existing.title === action.title && normalizedExistingTime === normalizedActionTime) {
+                const normalizedActionDuration = expectedDuration;
+                const normalizedExistingDuration = existing.duration_mins ?? null;
+
+                if (
+                  existing.title === action.title &&
+                  normalizedExistingTime === normalizedActionTime &&
+                  normalizedExistingDuration === normalizedActionDuration
+                ) {
                   reminder = existing;
                 } else {
                   throw new Error(
@@ -423,11 +443,23 @@ export class ProposalExecutionService {
         throw new Error(`Local reminder '${action.id}' missing during recovery.`);
       }
 
+      const expectedDuration =
+        action.action_type === 'create_scheduled_session'
+          ? (action.duration_mins ?? null)
+          : null;
+
       const normalizedActionTime = new Date(action.scheduled_at).toISOString();
       const normalizedReminderTime = new Date(reminder.scheduled_at).toISOString();
-      if (reminder.title !== action.title || normalizedReminderTime !== normalizedActionTime) {
+      const normalizedActionDuration = expectedDuration;
+      const normalizedReminderDuration = reminder.duration_mins ?? null;
+
+      if (
+        reminder.title !== action.title ||
+        normalizedReminderTime !== normalizedActionTime ||
+        normalizedReminderDuration !== normalizedActionDuration
+      ) {
         throw new Error(
-          `Reminder collision: Existing reminder '${action.id}' parameters do not match action during retry (title: '${reminder.title}' vs '${action.title}', scheduled_at: '${reminder.scheduled_at}' vs '${action.scheduled_at}').`
+          `Reminder collision: Existing reminder '${action.id}' parameters do not match action during retry (title: '${reminder.title}' vs '${action.title}', scheduled_at: '${reminder.scheduled_at}' vs '${action.scheduled_at}', duration_mins: ${reminder.duration_mins} vs ${expectedDuration}).`
         );
       }
 

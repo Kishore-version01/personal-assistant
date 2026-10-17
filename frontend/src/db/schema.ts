@@ -1,6 +1,6 @@
 import { ISQLiteDatabase } from './types';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export interface Migration {
   version: number;
@@ -118,6 +118,18 @@ export const MIGRATIONS: Migration[] = [
         CREATE INDEX IF NOT EXISTS idx_proposals_status
           ON local_proposals(status);
       `);
+    },
+  },
+  {
+    version: 3,
+    description: 'Add duration_mins column to local_reminders table (Phase 3b)',
+    up: async (db: ISQLiteDatabase) => {
+      // Guard with PRAGMA table_info so re-running is safe / idempotent
+      const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(local_reminders);');
+      const hasDuration = columns.some((c) => c.name === 'duration_mins');
+      if (!hasDuration) {
+        await db.execAsync('ALTER TABLE local_reminders ADD COLUMN duration_mins INTEGER;');
+      }
     },
   },
 ];
