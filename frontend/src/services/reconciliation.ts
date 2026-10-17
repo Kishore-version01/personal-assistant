@@ -1,6 +1,7 @@
 import { ReminderRepository } from '../db/repositories/reminderRepository';
 import { LocalNotificationScheduler } from './localScheduler';
 import { getRuntimeCapabilities } from '../config/capabilities';
+import { schedulerLock, SchedulerLock, resetSchedulerLockForTesting } from './schedulerLock';
 
 export interface ReconciliationResult {
   status:
@@ -39,7 +40,8 @@ export class ReminderReconciliationService {
 
   constructor(
     private reminderRepo: ReminderRepository = new ReminderRepository(),
-    private scheduler: LocalNotificationScheduler = LocalNotificationScheduler.getInstance()
+    private scheduler: LocalNotificationScheduler = LocalNotificationScheduler.getInstance(),
+    private lock: SchedulerLock = schedulerLock
   ) {}
 
   public static getInstance(): ReminderReconciliationService {
@@ -51,6 +53,7 @@ export class ReminderReconciliationService {
 
   public static resetInstanceForTesting(): void {
     ReminderReconciliationService.instance = null;
+    resetSchedulerLockForTesting();
   }
 
   /**
@@ -62,9 +65,13 @@ export class ReminderReconciliationService {
       return await this.inFlightPromise;
     }
 
-    this.inFlightPromise = this.performReconciliation(nowDate).finally(() => {
-      this.inFlightPromise = null;
-    });
+    this.inFlightPromise = this.lock
+      .runWithLock(async () => {
+        return await this.performReconciliation(nowDate);
+      })
+      .finally(() => {
+        this.inFlightPromise = null;
+      });
 
     return await this.inFlightPromise;
   }
@@ -216,7 +223,11 @@ export class ReminderReconciliationService {
               }
             }
 
-            const scheduleResult = await this.scheduler.scheduleReminder(reminder.id);
+            const sched = this.scheduler as any;
+            const scheduleResult =
+              typeof sched.scheduleReminderUnlocked === 'function'
+                ? await sched.scheduleReminderUnlocked(reminder.id)
+                : await sched.scheduleReminder(reminder.id);
             if (scheduleResult.success) {
               restoredCount++;
               matchedOsIdentifiers.add(scheduleResult.notificationId);

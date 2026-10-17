@@ -2,6 +2,7 @@ import { LocalReminder } from '../db/types';
 import { ReminderRepository } from '../db/repositories/reminderRepository';
 import { getNotificationsModule } from './notifications';
 import { getRuntimeCapabilities } from '../config/capabilities';
+import { schedulerLock, SchedulerLock, resetSchedulerLockForTesting } from './schedulerLock';
 
 export type NotificationsModule = typeof import('expo-notifications');
 
@@ -31,16 +32,7 @@ export type CancelReminderNotificationResult =
   | { success: true; reminder: LocalReminder }
   | { success: false; error: string };
 
-function isNotificationNotFoundError(err: unknown): boolean {
-  if (!err) return false;
-  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-  return (
-    msg.includes('not found') ||
-    msg.includes('unknown') ||
-    msg.includes('no notification') ||
-    msg.includes('does not exist')
-  );
-}
+
 
 /**
  * Service managing local OS notification scheduling for personal reminders.
@@ -62,7 +54,10 @@ export class LocalNotificationScheduler {
   private customNotificationsModule: NotificationsModule | null = null;
   private permissionRequestedOnce: boolean = false;
 
-  constructor(private reminderRepo: ReminderRepository = new ReminderRepository()) {}
+  constructor(
+    private reminderRepo: ReminderRepository = new ReminderRepository(),
+    private lock: SchedulerLock = schedulerLock
+  ) {}
 
   public static getInstance(): LocalNotificationScheduler {
     if (!LocalNotificationScheduler.instance) {
@@ -83,6 +78,7 @@ export class LocalNotificationScheduler {
    */
   public static resetInstanceForTesting(): void {
     LocalNotificationScheduler.instance = null;
+    resetSchedulerLockForTesting();
   }
 
   public getNotificationsModuleInstance(): NotificationsModule | null {
@@ -95,10 +91,7 @@ export class LocalNotificationScheduler {
     try {
       await mod.cancelScheduledNotificationAsync(osNotificationId);
       return true;
-    } catch (err) {
-      if (isNotificationNotFoundError(err)) {
-        return true;
-      }
+    } catch {
       return false;
     }
   }
@@ -178,6 +171,13 @@ export class LocalNotificationScheduler {
    * Schedules a local OS notification for an active reminder.
    */
   public async scheduleReminder(reminderId: string): Promise<ScheduleReminderResult> {
+    return await this.lock.runWithLock(() => this.scheduleReminderUnlocked(reminderId));
+  }
+
+  /**
+   * Unlocked internal implementation for scheduleReminder.
+   */
+  public async scheduleReminderUnlocked(reminderId: string): Promise<ScheduleReminderResult> {
     if (!reminderId || reminderId.trim().length === 0) {
       return { success: false, reason: 'not_found', error: 'Reminder ID is required' };
     }
@@ -376,6 +376,18 @@ export class LocalNotificationScheduler {
     reminderId: string,
     newScheduledAt: Date
   ): Promise<ScheduleReminderResult> {
+    return await this.lock.runWithLock(() =>
+      this.rescheduleReminderUnlocked(reminderId, newScheduledAt)
+    );
+  }
+
+  /**
+   * Unlocked internal implementation for rescheduleReminder.
+   */
+  public async rescheduleReminderUnlocked(
+    reminderId: string,
+    newScheduledAt: Date
+  ): Promise<ScheduleReminderResult> {
     if (!reminderId || reminderId.trim().length === 0) {
       return { success: false, reason: 'not_found', error: 'Reminder ID is required' };
     }
@@ -530,6 +542,13 @@ export class LocalNotificationScheduler {
    * Cancels a reminder and its pending OS notification.
    */
   public async cancelReminder(reminderId: string): Promise<CancelReminderNotificationResult> {
+    return await this.lock.runWithLock(() => this.cancelReminderUnlocked(reminderId));
+  }
+
+  /**
+   * Unlocked internal implementation for cancelReminder.
+   */
+  public async cancelReminderUnlocked(reminderId: string): Promise<CancelReminderNotificationResult> {
     if (!reminderId || reminderId.trim().length === 0) {
       return { success: false, error: 'Reminder ID is required' };
     }
@@ -551,15 +570,13 @@ export class LocalNotificationScheduler {
       try {
         await mod.cancelScheduledNotificationAsync(reminder.notification_id);
       } catch (osErr) {
-        if (!isNotificationNotFoundError(osErr)) {
-          // CRITICAL INTEGRATION INVARIANT:
-          // If OS cancellation fails for unexpected errors, do NOT clear notification_id as if it succeeded!
-          // Preserve state so later reconciliation can observe and retry cancellation.
-          return {
-            success: false,
-            error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
-          };
-        }
+        // CRITICAL INTEGRATION INVARIANT:
+        // Any OS cancellation failure must NOT clear notification_id as if it succeeded!
+        // Preserve state so later reconciliation can observe and retry cancellation.
+        return {
+          success: false,
+          error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
+        };
       }
     }
 
@@ -587,6 +604,13 @@ export class LocalNotificationScheduler {
    * Completes a reminder and cancels its pending OS notification.
    */
   public async completeReminder(reminderId: string): Promise<CancelReminderNotificationResult> {
+    return await this.lock.runWithLock(() => this.completeReminderUnlocked(reminderId));
+  }
+
+  /**
+   * Unlocked internal implementation for completeReminder.
+   */
+  public async completeReminderUnlocked(reminderId: string): Promise<CancelReminderNotificationResult> {
     if (!reminderId || reminderId.trim().length === 0) {
       return { success: false, error: 'Reminder ID is required' };
     }
@@ -608,12 +632,10 @@ export class LocalNotificationScheduler {
       try {
         await mod.cancelScheduledNotificationAsync(reminder.notification_id);
       } catch (osErr) {
-        if (!isNotificationNotFoundError(osErr)) {
-          return {
-            success: false,
-            error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
-          };
-        }
+        return {
+          success: false,
+          error: `Failed to cancel OS notification (${reminder.notification_id}): ${osErr instanceof Error ? osErr.message : String(osErr)}. Reminder state preserved for reconciliation.`,
+        };
       }
     }
 
