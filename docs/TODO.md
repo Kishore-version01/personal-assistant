@@ -122,12 +122,15 @@
 - [ ] Deterministic request router wiring (0ms, zero-cost local reminder handling)
 - [ ] Direct Gemini inference integration with "Strict Privacy Mode" toggle
 
-### Phase 4.5: Schedule Proposal Card & Human Approval Flow
-- [ ] Interactive Schedule Proposal card with visual breakdown and explanations
-- [ ] Human approval gate ("Approve" / "Reject")
-- [ ] Delivery channel selector (Default: Local OS; Opt-in: Cloud) with mutual exclusion enforcement
+### Phase 4.5: Schedule Proposal Card & Human Approval Flow (Completed)
+- [x] Interactive Schedule Proposal card with visual breakdown and explanations (`frontend/src/components/ProposalCard.tsx`)
+- [x] Human approval gate ("Approve" / "Reject") with atomic state transitions in SQLite (`proposalRepository.ts`, `proposalExecutionService.ts`)
+- [x] Delivery channel selector with mutual exclusion enforcement
+- [x] Session duration persistence on reminders (schema migration v3) and scheduler concurrency locking (`schedulerLock.ts`)
 
-### Phase 4.6: Cloud Commit Client & Server-Resolved Push Routing
-- [ ] Device registration service (`POST /api/v1/devices/register`)
-- [ ] Cloud commit client (`POST /api/v1/plans/commit`) sending generic notification copy
-- [ ] Server-resolved recipient dispatching and receipt polling
+### Phase 4.6: End-to-End Cloud Push Wiring (Active Focus - docs/PHASE_4_6_SPEC.md)
+- [ ] Task 1 (Backend): Real Expo Push Provider (`cloud/notifications/expo_provider.py`)
+- [ ] Task 2 (Backend): Device Registration API Endpoint (`cloud/api/routes/devices.py`)
+- [ ] Task 3 (Frontend): Device Push Token Sync & Handshake with Network Resilience (`frontend/src/services/notifications.ts`, `connection.ts`)
+- [ ] Task 4 (Frontend): Set Proposal Default to Cloud (`frontend/src/services/proposalService.ts`, `ProposalCard.tsx`)
+- [ ] Task 5 (Frontend): Execution Bridge with Graceful Local Fallback (`frontend/src/services/proposalExecutionService.ts`)

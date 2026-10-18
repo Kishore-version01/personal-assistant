@@ -61,3 +61,36 @@
   4. **Notification Content Privacy:** Cloud-assisted reminders receive generic, privacy-preserving notification copy (`"Personal Reminder Due"`); detailed private context stays on the phone.
   5. **Direct External AI Calls:** When Gemini is optionally used, the API key remains in on-device SecureStore and calls Google REST endpoints directly; the key is never sent to the project's cloud backend.
 * **Consequences:** Guarantees full offline functionality and complete data ownership for the user. Eliminates the cloud `memories` table. Preserves existing cloud atomic lease claiming and notification dispatch while decoupling them from personal life data.
+
+---
+
+## ADR-008: Cloud-First Notification Delivery with Graceful Local Fallback
+* **Status:** Accepted
+* **Context:** Modern mobile operating systems (iOS and Android) aggressively suspend background tasks and throttle local notification timers when apps remain closed or after device reboots. A purely local reminder scheduler risks dropped or delayed notifications for real-world reminder programs.
+* **Decision:**
+  1. Set **Cloud delivery (Mode B)** as the default delivery method for schedule proposals.
+  2. Implement an automated **Graceful Local Fallback (Mode A)**: If the device is offline, has no internet connectivity, or the cloud server fails, the client automatically schedules via local OS `expo-notifications` with zero dropped alerts, recording the status as `executed_with_local_fallback`.
+  3. Ensure privacy is 100% maintained: Cloud receives strictly anonymous push tokens (`ExponentPushToken[...]`), timing envelopes (`start`, `end`, `duration_mins`), and generic notification copy. No personal context leaves the device.
+* **Consequences:** Provides production-grade notification delivery reliability while guaranteeing that offline devices still receive their scheduled alerts locally.
+
+---
+
+## ADR-009: Accountless Architecture and Device-Token Pairing
+* **Status:** Accepted
+* **Context:** Consideration was given to introducing a traditional user account/login system (Supabase Auth, email/passwords, OAuth).
+* **Decision:** Explicitly **REJECT** user accounts and login screens. The assistant remains strictly accountless:
+  1. The phone hardware is the identity. Authentication between client and cloud scheduler uses a pre-shared secret (`CLOUD_API_KEY`) and an anonymous hardware device ID.
+  2. The cloud backend functions as a pure headless execution worker with zero user profiling, email tracking, or identity management.
+* **Consequences:** Maximum privacy; eliminates identity credential management and security attack surfaces associated with user databases.
+
+---
+
+## ADR-010: Client Network Resilience & Diagnostic Logging
+* **Status:** Accepted
+* **Context:** Network-dependent operations (device registration, cloud commits) can fail due to dropped cellular or Wi-Fi connections.
+* **Decision:**
+  1. Detect network unavailability using platform connectivity APIs and catch connection/timeout exceptions gracefully without crashing.
+  2. Present user-friendly, non-blocking UI popups or toast notifications.
+  3. Log diagnostic details (operation, timestamp, exception type) using `console.error` for native device logs.
+  4. Strictly forbid logging sensitive credentials (API keys, authorization headers) or personal notes in error objects. Preserve current app state and allow retry upon reconnection.
+* **Consequences:** Robust mobile UX in unstable network conditions without credential leakage.

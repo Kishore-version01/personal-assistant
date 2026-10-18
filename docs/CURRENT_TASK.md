@@ -40,9 +40,15 @@ Build the cross-platform mobile client application that allows users to chat wit
 - [x] Phase 4.5.1: Proposal Execution Safety Remediation (Atomic conditional state transitions in SQLite, edit-vs-execution race elimination via `atomicEdit`, startup crash recovery `recoverInterruptedProposals`, safe notification retries distinguishing `already_scheduled`, pre-scheduling duplicate check via metadata enumeration, 225 frontend unit & integration tests, 789 backend tests passing)
 - [x] Phase 4.5.2: Read-Only Verification of Phase 4.5.1 (PASS WITH CAVEATS, identified parameter collision defect)
 - [x] Phase 4.5.3: Reminder Collision Validation Fix (Verified both title and normalized scheduled_at match before reusing pre-existing reminders, 228 frontend unit & integration tests, 789 backend tests passing)
+- [x] Phase 4.5 Hardening & Multi-Agent Prep: Persist session duration on reminders (migration v3), serialize OS-mutating operations with schedulerLock mutex, 429 frontend unit/integration tests passing.
 
-## Next Immediate Step: Phase 4.5.3 Complete (HARD STOP)
-- Phase 4.5.3 is fully complete and verified.
-- Do NOT begin Phase 4.6 (Cloud Commit REST Client) automatically.
-- Awaiting user review and authorization.
+## Active Phase: Phase 4.6 — End-to-End Cloud Push Wiring (Multi-Agent Parallel Execution)
+Specification: `docs/PHASE_4_6_SPEC.md`
+
+### Parallel Sub-Tasks:
+- [ ] Task 1 (Agent 1 - Backend): Real Expo Push Provider (`cloud/notifications/expo_provider.py`)
+- [ ] Task 2 (Agent 2 - Backend): Device Registration API Endpoint (`cloud/api/routes/devices.py`)
+- [ ] Task 3 (Agent 3 - Frontend): Device Push Token Sync & Handshake with Network Resilience (`frontend/src/services/notifications.ts`, `connection.ts`)
+- [ ] Task 4 (Agent 4 - Frontend): Set Proposal Default to Cloud (`frontend/src/services/proposalService.ts`, `ProposalCard.tsx`)
+- [ ] Task 5 (Agent 5 - Frontend): Execution Bridge with Graceful Local Fallback (`frontend/src/services/proposalExecutionService.ts`)
 
