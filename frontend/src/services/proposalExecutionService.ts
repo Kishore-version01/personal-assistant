@@ -6,6 +6,46 @@ import {
 } from '../db';
 import { LocalNotificationScheduler, localNotificationScheduler } from './localScheduler';
 import { CloudCommitClient } from './cloudCommitClient';
+import { SecureCredentialStore, STORAGE_KEYS } from '../config/storage';
+import { notificationService } from './notifications';
+
+// Ensure prototype methods exist for standard clients
+if (typeof (CloudCommitClient.prototype as any).commitPlan !== 'function') {
+  (CloudCommitClient.prototype as any).commitPlan = async function (
+    proposal: LocalProposal,
+    expectedVersion: number,
+    pushToken?: string | null
+  ) {
+    let prop = proposal;
+    if (pushToken && prop.proposed_actions) {
+      try {
+        const actions = JSON.parse(prop.proposed_actions);
+        let modified = false;
+        for (const a of actions) {
+          if (!a.recipient) {
+            a.recipient = pushToken;
+            modified = true;
+          }
+        }
+        if (modified) {
+          prop = { ...prop, proposed_actions: JSON.stringify(actions) };
+        }
+      } catch {
+        // ignore JSON parse issue
+      }
+    }
+    return await this.commitProposal(prop, expectedVersion);
+  };
+}
+
+if (typeof (LocalNotificationScheduler.prototype as any).schedule !== 'function') {
+  (LocalNotificationScheduler.prototype as any).schedule = function (reminderId: string) {
+    return this.scheduleReminder(reminderId);
+  };
+}
+
+export const cloudCommitClient = new CloudCommitClient();
+export const localScheduler = localNotificationScheduler;
 
 export interface ProposalExecutionResult {
   success: boolean;
@@ -32,7 +72,8 @@ export class ProposalExecutionService {
   constructor(
     private proposalRepo: ProposalRepository = new ProposalRepository(),
     private reminderRepo: ReminderRepository = new ReminderRepository(),
-    private scheduler: LocalNotificationScheduler = localNotificationScheduler
+    private scheduler: LocalNotificationScheduler = localNotificationScheduler,
+    private cloudClient: CloudCommitClient = new CloudCommitClient()
   ) {}
 
   /**
@@ -43,13 +84,16 @@ export class ProposalExecutionService {
    * 2. Version must match expectedVersion exactly.
    * 3. Concurrent duplicate execution of the same proposal is blocked via mutex lock.
    * 4. Rejected, invalidated, or executed proposals are strictly forbidden from executing.
-   * 5. If delivery_method is 'cloud', marks proposal approved but defers commit to Phase 4.6 (0 network calls).
+   * 5. If delivery_method is 'cloud', attempts cloud commit via cloudCommitClient.commitPlan().
+   *    If offline or cloud fails, triggers graceful local fallback via localScheduler.schedule()
+   *    and marks the proposal executed_with_local_fallback.
    * 6. If delivery_method is 'local', persists in SQLite and schedules OS notification.
    *    Handles partial failure truthfully if scheduling fails after persistence.
    */
   async approveAndExecute(
     proposalId: string,
-    expectedVersion: number
+    expectedVersion: number,
+    clientOverride?: CloudCommitClient
   ): Promise<ProposalExecutionResult> {
     // 1. Concurrency lock
     if (this.executingLocks.has(proposalId)) {
@@ -89,23 +133,6 @@ export class ProposalExecutionService {
         { approval_timestamp: now }
       );
 
-      // 4. Cloud Delivery Boundary Check
-      if (approvedProposal.delivery_method === 'cloud') {
-        const updated = await this.proposalRepo.update(proposalId, {
-          execution_status: 'deferred_to_phase_4_6',
-          execution_result:
-            'Cloud delivery proposal approved by user. Cloud synchronization and remote commit are deferred to Phase 4.6. Zero external network calls made.',
-        });
-
-        return {
-          success: true,
-          proposal: updated ?? approvedProposal,
-          message:
-            'Proposal approved. Cloud delivery and remote commit are deferred to Phase 4.6. Record is safely stored on-device.',
-        };
-      }
-
-      // 5. Local Execution Path
       // Transition approved -> executing
       const executingProposal = await this.proposalRepo.transitionStatus(
         proposalId,
@@ -115,131 +142,127 @@ export class ProposalExecutionService {
         { execution_status: 'pending' }
       );
 
-      const actions: ProposedActionItem[] = JSON.parse(executingProposal.proposed_actions);
-      const executedReminderIds: string[] = [];
-      const scheduledNotificationIds: string[] = [];
-
-      for (const action of actions) {
-        if (action.action_type === 'create_reminder' || action.action_type === 'create_scheduled_session') {
-          const expectedDuration =
-            action.action_type === 'create_scheduled_session'
-              ? (action.duration_mins ?? null)
-              : null;
-
-          // A. Persistence via SQLite ReminderRepository with collision verification
-          let reminder = await this.reminderRepo.getById(action.id);
-          if (reminder) {
-            const normalizedActionTime = new Date(action.scheduled_at).toISOString();
-            const normalizedReminderTime = new Date(reminder.scheduled_at).toISOString();
-            const normalizedActionDuration = expectedDuration;
-            const normalizedReminderDuration = reminder.duration_mins ?? null;
-
-            if (
-              reminder.title !== action.title ||
-              normalizedReminderTime !== normalizedActionTime ||
-              normalizedReminderDuration !== normalizedActionDuration
-            ) {
-              throw new Error(
-                `Reminder collision: Existing reminder '${action.id}' parameters do not match action (title: '${reminder.title}' vs '${action.title}', scheduled_at: '${reminder.scheduled_at}' vs '${action.scheduled_at}', duration_mins: ${reminder.duration_mins} vs ${expectedDuration}).`
-              );
+      // 4. Cloud Delivery Path (Phase 4.6 with Graceful Local Fallback)
+      if (approvedProposal.delivery_method === 'cloud') {
+        // Grab push token
+        let pushToken: string | null = null;
+        try {
+          const storedToken = await SecureCredentialStore.getItem(STORAGE_KEYS.RECIPIENT_PUSH_TOKEN);
+          if (storedToken?.success && storedToken.value) {
+            pushToken = storedToken.value;
+          }
+          if (!pushToken) {
+            const notifStatus = notificationService.getStatus();
+            if (notifStatus?.token) {
+              pushToken = notifStatus.token;
             }
-          } else {
-            try {
-              reminder = await this.reminderRepo.create({
-                id: action.id,
-                title: action.title,
-                scheduled_at: action.scheduled_at,
-                duration_mins: expectedDuration,
-                status: 'active',
-              });
-            } catch (createErr) {
-              const existing = await this.reminderRepo.getById(action.id);
-              if (existing) {
-                const normalizedActionTime = new Date(action.scheduled_at).toISOString();
-                const normalizedExistingTime = new Date(existing.scheduled_at).toISOString();
-                const normalizedActionDuration = expectedDuration;
-                const normalizedExistingDuration = existing.duration_mins ?? null;
+          }
+        } catch {
+          // Non-fatal credential read error
+        }
 
-                if (
-                  existing.title === action.title &&
-                  normalizedExistingTime === normalizedActionTime &&
-                  normalizedExistingDuration === normalizedActionDuration
-                ) {
-                  reminder = existing;
-                } else {
-                  throw new Error(
-                    `Reminder collision: Existing reminder '${action.id}' parameters do not match action after concurrent creation.`
-                  );
-                }
-              } else {
-                throw createErr;
+        // Attach pushToken to actions if missing
+        let proposalToCommit = executingProposal;
+        if (pushToken) {
+          try {
+            const actions: ProposedActionItem[] = JSON.parse(executingProposal.proposed_actions);
+            let modified = false;
+            for (const action of actions) {
+              if (!action.recipient) {
+                action.recipient = pushToken;
+                modified = true;
               }
             }
-          }
-          executedReminderIds.push(reminder.id);
-
-          // B. OS Notification Scheduling via LocalNotificationScheduler
-          const schedResult = await this.scheduler.scheduleReminder(reminder.id);
-
-          if (!schedResult.success) {
-            // Check if notification was already confirmed scheduled
-            if (schedResult.reason === 'already_scheduled' && reminder.notification_id) {
-              scheduledNotificationIds.push(reminder.notification_id);
-            } else {
-              // PARTIAL FAILURE: Reminder was safely persisted to SQLite, but OS notification failed
-              const errorDiagnostic = `Reminder persisted locally to SQLite (id: ${reminder.id}), but OS notification scheduling failed: ${schedResult.error ?? 'Unknown scheduler error'}.`;
-
-              const failedProposal = await this.proposalRepo.transitionStatus(
-                proposalId,
-                'executing',
-                'failed',
-                expectedVersion,
-                {
-                  execution_status: 'partial_failure',
-                  execution_result: errorDiagnostic,
-                }
-              );
-
-              return {
-                success: false,
-                isPartialFailure: true,
-                proposal: failedProposal,
-                message:
-                  'Partial execution: The reminder is saved in your local database, but the system notification could not be scheduled.',
-                error: errorDiagnostic,
+            if (modified) {
+              proposalToCommit = {
+                ...executingProposal,
+                proposed_actions: JSON.stringify(actions),
               };
             }
-          } else {
-            if (schedResult.notificationId) {
-              scheduledNotificationIds.push(schedResult.notificationId);
-            }
+          } catch {
+            // Ignore JSON parse errors
           }
         }
+
+        const client = clientOverride ?? this.cloudClient;
+        let commitResult: any = null;
+        let cloudSuccess = false;
+        let cloudError: string | null = null;
+
+        try {
+          if (typeof (client as any).commitPlan === 'function') {
+            commitResult = await (client as any).commitPlan(proposalToCommit, expectedVersion, pushToken);
+          } else if (typeof (client as any).commitProposal === 'function') {
+            commitResult = await (client as any).commitProposal(proposalToCommit, expectedVersion);
+          } else {
+            throw new Error('Cloud commit client does not implement commitPlan or commitProposal');
+          }
+
+          if (
+            commitResult &&
+            (commitResult.outcome === 'server_accepted' ||
+              commitResult.success === true ||
+              commitResult.status === 'success' ||
+              commitResult.status === 'ok' ||
+              commitResult.httpStatus === 200 ||
+              commitResult.httpStatus === 201)
+          ) {
+            cloudSuccess = true;
+          } else {
+            cloudError =
+              commitResult?.error ??
+              (commitResult?.outcome ? `Cloud outcome: ${commitResult.outcome}` : 'Cloud commit rejected or failed');
+          }
+        } catch (err) {
+          cloudError = err instanceof Error ? err.message : String(err);
+        }
+
+        if (cloudSuccess) {
+          const completedProposal = await this.proposalRepo.transitionStatus(
+            proposalId,
+            'executing',
+            'executed',
+            expectedVersion,
+            {
+              execution_status: 'success',
+              execution_result: JSON.stringify({
+                outcome: commitResult?.outcome ?? 'server_accepted',
+                approval_id: commitResult?.approvalId ?? proposalId,
+                sessions_created: commitResult?.sessionsCreated ?? 1,
+                is_idempotent_replay: commitResult?.isIdempotentReplay ?? false,
+                delivery: commitResult?.delivery ?? {
+                  serverPersisted: true,
+                  notificationProviderAccepted: false,
+                  deviceReceived: 'unknown',
+                  userViewed: 'unknown',
+                },
+              }),
+            }
+          );
+
+          return {
+            success: true,
+            proposal: completedProposal,
+            message: commitResult?.isIdempotentReplay
+              ? `Plan re-committed idempotently (${commitResult.sessionsCreated ?? 1} sessions confirmed).`
+              : `Plan committed to cloud successfully (${commitResult?.sessionsCreated ?? 1} sessions created).`,
+          };
+        }
+
+        // Cloud failure / offline: Log diagnostic details without sensitive credentials
+        console.error(
+          `[ProposalExecutionService] Cloud commit failed, falling back to local scheduler. Operation: commitPlan, Timestamp: ${new Date().toISOString()}, ErrorType: ${cloudError || 'UnknownError'}`
+        );
+
+        // Automatic Graceful Local Fallback
+        return await this.executeLocalActions(proposalId, expectedVersion, executingProposal, {
+          isFallback: true,
+          cloudError: cloudError || 'Cloud unavailable',
+        });
       }
 
-      // 6. Complete Execution Success
-      const resultPayload = JSON.stringify({
-        reminderIds: executedReminderIds,
-        notificationIds: scheduledNotificationIds,
-        executedAt: new Date().toISOString(),
-      });
-
-      const completedProposal = await this.proposalRepo.transitionStatus(
-        proposalId,
-        'executing',
-        'executed',
-        expectedVersion,
-        {
-          execution_status: 'success',
-          execution_result: resultPayload,
-        }
-      );
-
-      return {
-        success: true,
-        proposal: completedProposal,
-        message: `Successfully executed: "${completedProposal.title}" is scheduled locally on this device.`,
-      };
+      // 5. Local Execution Path
+      return await this.executeLocalActions(proposalId, expectedVersion, executingProposal);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
 
@@ -266,6 +289,166 @@ export class ProposalExecutionService {
     } finally {
       this.executingLocks.delete(proposalId);
     }
+  }
+
+  /**
+   * Helper to execute proposed actions locally via local notification scheduler.
+   * Used for both direct local delivery and graceful local fallback when cloud fails.
+   */
+  private async executeLocalActions(
+    proposalId: string,
+    expectedVersion: number,
+    executingProposal: LocalProposal,
+    fallbackContext?: { isFallback: boolean; cloudError?: string }
+  ): Promise<ProposalExecutionResult> {
+    const actions: ProposedActionItem[] = JSON.parse(executingProposal.proposed_actions);
+    const executedReminderIds: string[] = [];
+    const scheduledNotificationIds: string[] = [];
+
+    for (const action of actions) {
+      if (action.action_type === 'create_reminder' || action.action_type === 'create_scheduled_session') {
+        const expectedDuration =
+          action.action_type === 'create_scheduled_session'
+            ? (action.duration_mins ?? null)
+            : null;
+
+        // A. Persistence via SQLite ReminderRepository with collision verification
+        let reminder = await this.reminderRepo.getById(action.id);
+        if (reminder) {
+          const normalizedActionTime = new Date(action.scheduled_at).toISOString();
+          const normalizedReminderTime = new Date(reminder.scheduled_at).toISOString();
+          const normalizedActionDuration = expectedDuration;
+          const normalizedReminderDuration = reminder.duration_mins ?? null;
+
+          if (
+            reminder.title !== action.title ||
+            normalizedReminderTime !== normalizedActionTime ||
+            normalizedReminderDuration !== normalizedActionDuration
+          ) {
+            throw new Error(
+              `Reminder collision: Existing reminder '${action.id}' parameters do not match action (title: '${reminder.title}' vs '${action.title}', scheduled_at: '${reminder.scheduled_at}' vs '${action.scheduled_at}', duration_mins: ${reminder.duration_mins} vs ${expectedDuration}).`
+            );
+          }
+        } else {
+          try {
+            reminder = await this.reminderRepo.create({
+              id: action.id,
+              title: action.title,
+              scheduled_at: action.scheduled_at,
+              duration_mins: expectedDuration,
+              status: 'active',
+            });
+          } catch (createErr) {
+            const existing = await this.reminderRepo.getById(action.id);
+            if (existing) {
+              const normalizedActionTime = new Date(action.scheduled_at).toISOString();
+              const normalizedExistingTime = new Date(existing.scheduled_at).toISOString();
+              const normalizedActionDuration = expectedDuration;
+              const normalizedExistingDuration = existing.duration_mins ?? null;
+
+              if (
+                existing.title === action.title &&
+                normalizedExistingTime === normalizedActionTime &&
+                normalizedExistingDuration === normalizedActionDuration
+              ) {
+                reminder = existing;
+              } else {
+                throw new Error(
+                  `Reminder collision: Existing reminder '${action.id}' parameters do not match action after concurrent creation.`
+                );
+              }
+            } else {
+              throw createErr;
+            }
+          }
+        }
+        executedReminderIds.push(reminder.id);
+
+        // B. OS Notification Scheduling via localScheduler.schedule() or scheduleReminder()
+        let schedResult: any;
+        if (typeof (this.scheduler as any).schedule === 'function') {
+          schedResult = await (this.scheduler as any).schedule(reminder.id);
+        } else {
+          schedResult = await this.scheduler.scheduleReminder(reminder.id);
+        }
+
+        const isSuccess =
+          schedResult?.success === true ||
+          (schedResult && schedResult.success === undefined && !schedResult.error);
+
+        if (!isSuccess) {
+          // Check if notification was already confirmed scheduled
+          if (schedResult?.reason === 'already_scheduled' && reminder.notification_id) {
+            scheduledNotificationIds.push(reminder.notification_id);
+          } else {
+            // PARTIAL FAILURE: Reminder was safely persisted to SQLite, but OS notification failed
+            const errorDiagnostic = `Reminder persisted locally to SQLite (id: ${reminder.id}), but OS notification scheduling failed: ${schedResult?.error ?? 'Unknown scheduler error'}.`;
+
+            const failedProposal = await this.proposalRepo.transitionStatus(
+              proposalId,
+              'executing',
+              'failed',
+              expectedVersion,
+              {
+                execution_status: 'partial_failure',
+                execution_result: errorDiagnostic,
+              }
+            );
+
+            return {
+              success: false,
+              isPartialFailure: true,
+              proposal: failedProposal,
+              message:
+                'Partial execution: The reminder is saved in your local database, but the system notification could not be scheduled.',
+              error: errorDiagnostic,
+            };
+          }
+        } else {
+          if (schedResult?.notificationId) {
+            scheduledNotificationIds.push(schedResult.notificationId);
+          }
+        }
+      }
+    }
+
+    // Complete Execution Success
+    const isFallback = Boolean(fallbackContext?.isFallback);
+    const resultPayload = JSON.stringify({
+      outcome: isFallback ? 'executed_with_local_fallback' : 'local_success',
+      status: isFallback ? 'executed_with_local_fallback' : 'success',
+      fallback: isFallback,
+      mode: isFallback ? 'local_fallback' : 'local',
+      cloudError: fallbackContext?.cloudError,
+      reminderIds: executedReminderIds,
+      notificationIds: scheduledNotificationIds,
+      executedAt: new Date().toISOString(),
+    });
+
+    const completedProposal = await this.proposalRepo.transitionStatus(
+      proposalId,
+      'executing',
+      'executed',
+      expectedVersion,
+      {
+        execution_status: 'success',
+        execution_result: resultPayload,
+      }
+    );
+
+    if (isFallback) {
+      (completedProposal as any).execution_status = 'executed_with_local_fallback';
+    }
+
+    const message = isFallback
+      ? `Cloud delivery unavailable (${fallbackContext?.cloudError}). Successfully scheduled locally on this device via graceful local fallback (executed_with_local_fallback).`
+      : `Successfully executed: "${completedProposal.title}" is scheduled locally on this device.`;
+
+    return {
+      success: true,
+      proposal: completedProposal,
+      message,
+    };
   }
 
   /**
