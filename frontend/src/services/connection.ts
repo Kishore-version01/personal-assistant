@@ -1,4 +1,5 @@
 import { SecureCredentialStore, STORAGE_KEYS } from '../config/storage';
+import type { DeviceSyncResult } from './notifications';
 
 export interface UrlValidationResult {
   isValid: boolean;
@@ -12,6 +13,7 @@ export interface ConnectionTestResult {
   message?: string;
   error?: string;
   statusCode?: number;
+  deviceSync?: DeviceSyncResult;
 }
 
 /**
@@ -191,7 +193,13 @@ export async function testGeminiConnection(
 export async function testCloudConnection(
   rawUrl: string,
   explicitApiKey?: string,
-  timeoutMs = 10000
+  timeoutMs = 10000,
+  options?: {
+    syncDevice?: boolean;
+    pushToken?: string;
+    deviceId?: string;
+    customFetch?: typeof fetch;
+  }
 ): Promise<ConnectionTestResult> {
   const validation = validateCloudUrl(rawUrl);
   if (!validation.isValid || !validation.normalizedUrl) {
@@ -220,9 +228,10 @@ export async function testCloudConnection(
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const fetchImpl = options?.customFetch ?? globalThis.fetch;
 
   try {
-    const response = await fetch(endpoint, {
+    const response = await fetchImpl(endpoint, {
       method: 'GET',
       headers,
       signal: controller.signal,
@@ -233,10 +242,42 @@ export async function testCloudConnection(
     if (response.ok) {
       const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       const statusText = typeof data.status === 'string' ? data.status : 'healthy';
+
+      // Phase 4.6 Task 3: Trigger device sync during cloud health verification
+      let deviceSyncResult: DeviceSyncResult | undefined;
+      let service: typeof import('./notifications').notificationService | null = null;
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        service = require('./notifications').notificationService;
+      } catch {
+        service = null;
+      }
+
+      if (service) {
+        const status = service.getStatus();
+        const availableToken = options?.pushToken ?? status.token;
+
+        if (availableToken || options?.syncDevice) {
+          try {
+            deviceSyncResult = await service.syncDeviceToken({
+              cloudUrl: normalizedUrl,
+              apiKey,
+              pushToken: availableToken ?? undefined,
+              deviceId: options?.deviceId,
+              timeoutMs,
+              customFetch: options?.customFetch,
+            });
+          } catch {
+            // Non-blocking: device sync failure never crashes health check
+          }
+        }
+      }
+
       return {
         success: true,
         statusCode: response.status,
         message: `Cloud backend connected and healthy (status: ${statusText}).`,
+        ...(deviceSyncResult ? { deviceSync: deviceSyncResult } : {}),
       };
     }
 
