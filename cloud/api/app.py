@@ -3,6 +3,7 @@ import logging
 from fastapi import FastAPI, HTTPException, Query, status
 
 from cloud.api.routes.planning import router as planning_router
+from cloud.api.routes.devices import router as devices_router
 from cloud.services.repository import get_reminder_repository
 from cloud.scheduler.worker import get_scheduler_worker, get_session_scheduler_worker
 from cloud.config.settings import cloud_settings
@@ -63,6 +64,7 @@ app = FastAPI(
 
 # Register routers
 app.include_router(planning_router)
+app.include_router(devices_router)
 
 
 

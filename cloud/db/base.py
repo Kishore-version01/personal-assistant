@@ -212,5 +212,40 @@ class SessionRepository(ABC):
         """
         ...
 
+    def upsert_device(
+        self,
+        device_id: str,
+        push_token: str,
+        platform: str = "unknown",
+    ) -> dict[str, Any]:
+        """Upsert a device registration record with updated push token and timestamp.
+
+        Args:
+            device_id: Unique device identifier.
+            push_token: Valid Expo push token.
+            platform: Client platform ('ios', 'android', 'web', 'unknown').
+
+        Returns:
+            Dict containing registered device information.
+
+        Raises:
+            RepositoryError: If database or validation error occurs.
+        """
+        raise NotImplementedError("upsert_device is not implemented for this repository.")
+
+    def get_device(self, device_id: str) -> dict[str, Any] | None:
+        """Retrieve a device record by device_id if present.
+
+        Args:
+            device_id: Unique device identifier.
+
+        Returns:
+            Dict containing device record or None if not registered.
+
+        Raises:
+            RepositoryError: If query fails.
+        """
+        raise NotImplementedError("get_device is not implemented for this repository.")
+
 
 
