@@ -1,6 +1,25 @@
 import type * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { getRuntimeCapabilities } from '../config/capabilities';
+import { envConfig } from '../config/env';
+
+function getStorageModule(): typeof import('../config/storage') | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('../config/storage');
+  } catch {
+    return null;
+  }
+}
+
+function getValidateCloudUrl(): typeof import('./connection').validateCloudUrl | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('./connection').validateCloudUrl;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Explicit states representing push notification readiness.
@@ -19,6 +38,177 @@ export interface NotificationRegistrationResult {
   token: string | null;
   error?: string;
   isSimulated?: boolean;
+}
+
+export type DevicePlatform = 'ios' | 'android' | 'web' | 'unknown';
+
+export interface DeviceRegistrationPayload {
+  device_id: string;
+  push_token: string;
+  platform: DevicePlatform;
+}
+
+export interface DeviceRegistrationResponse {
+  status: string;
+  device_id: string;
+  registered_at: string;
+}
+
+export interface DeviceSyncResult {
+  success: boolean;
+  deviceId?: string;
+  registeredAt?: string;
+  statusCode?: number;
+  error?: string;
+  isNetworkError?: boolean;
+  isOffline?: boolean;
+}
+
+export interface SyncDeviceTokenOptions {
+  cloudUrl?: string | null;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  deviceId?: string | null;
+  pushToken?: string | null;
+  platform?: DevicePlatform;
+  timeoutMs?: number;
+  customFetch?: typeof fetch;
+  notifyOnError?: boolean;
+  checkConnectivity?: () => Promise<boolean> | boolean;
+}
+
+export type DeviceSyncNotificationHandler = (title: string, message: string) => void;
+
+let customNotificationHandler: DeviceSyncNotificationHandler | null = null;
+
+export function setDeviceSyncNotificationHandler(
+  handler: DeviceSyncNotificationHandler | null
+): void {
+  customNotificationHandler = handler;
+}
+
+export function displayDeviceSyncNotification(title: string, message: string): void {
+  try {
+    if (customNotificationHandler) {
+      customNotificationHandler(title, message);
+      return;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native');
+    if (
+      Platform.OS === 'android' &&
+      rn?.ToastAndroid &&
+      typeof rn.ToastAndroid.show === 'function'
+    ) {
+      rn.ToastAndroid.show(`${title}: ${message}`, rn.ToastAndroid.SHORT ?? 0);
+    } else if (rn?.Alert && typeof rn.Alert.alert === 'function') {
+      rn.Alert.alert(title, message);
+    }
+  } catch {
+    // Non-blocking: never crash on UI notification failure
+  }
+}
+
+export interface DeviceSyncDiagnostic {
+  operation: 'device_registration' | 'device_push_token_sync';
+  timestamp: string;
+  exceptionType: string;
+  statusCode?: number;
+}
+
+function logDeviceSyncError(exceptionType: string, statusCode?: number): void {
+  const diagnostic: DeviceSyncDiagnostic = {
+    operation: 'device_registration',
+    timestamp: new Date().toISOString(),
+    exceptionType,
+    ...(statusCode !== undefined ? { statusCode } : {}),
+  };
+  // Rule 4 compliance: Log network failures with console.error with operation name, timestamp, and exception type only.
+  console.error('[device_registration] Operation failed:', diagnostic);
+}
+
+const DEVICE_ID_KEY = 'pa_device_id';
+let cachedDeviceId: string | null = null;
+
+export async function getOrGenerateDeviceId(explicitId?: string | null): Promise<string> {
+  if (explicitId && explicitId.trim().length > 0) {
+    return explicitId.trim();
+  }
+
+  if (cachedDeviceId) {
+    return cachedDeviceId;
+  }
+
+  try {
+    const storage = getStorageModule();
+    if (storage) {
+      const stored = await storage.AppConfigStore.getItem(DEVICE_ID_KEY);
+      if (stored && stored.trim().length > 0) {
+        cachedDeviceId = stored.trim();
+        return cachedDeviceId;
+      }
+    }
+  } catch {
+    // Ignore storage read error
+  }
+
+  // Generate new UUID v4
+  let newId: string;
+  if (typeof crypto !== 'undefined' && typeof (crypto as any)?.randomUUID === 'function') {
+    newId = (crypto as any).randomUUID();
+  } else {
+    newId = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  cachedDeviceId = newId;
+  try {
+    const storage = getStorageModule();
+    if (storage) {
+      await storage.AppConfigStore.setItem(DEVICE_ID_KEY, newId);
+    }
+  } catch {
+    // Ignore storage write error
+  }
+
+  return newId;
+}
+
+export function _resetDeviceIdCache(): void {
+  cachedDeviceId = null;
+}
+
+async function isNetworkAvailable(
+  customCheck?: () => Promise<boolean> | boolean
+): Promise<boolean> {
+  if (customCheck) {
+    try {
+      return Boolean(await customCheck());
+    } catch {
+      return false;
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && 'onLine' in navigator) {
+    if (navigator.onLine === false) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function resolvePlatform(explicitPlatform?: DevicePlatform): DevicePlatform {
+  if (explicitPlatform) {
+    return explicitPlatform;
+  }
+  if (Platform.OS === 'ios') return 'ios';
+  if (Platform.OS === 'android') return 'android';
+  if (Platform.OS === 'web') return 'web';
+  return 'unknown';
 }
 
 export type NotificationReceivedListener = (notification: Notifications.Notification) => void;
@@ -446,6 +636,207 @@ export class NotificationService {
     this.lastErrorMessage = null;
   }
 
+  /**
+   * Synchronizes the push token with the cloud backend (POST /api/v1/devices/register).
+   *
+   * Network resilience & privacy rules:
+   * - Gracefully handles offline state and connection failures without crashing.
+   * - Shows non-blocking popup/toast on error.
+   * - Logs diagnostic details (operation, timestamp, exceptionType) with console.error.
+   * - Never exposes API keys, push tokens, or credentials in error messages or logs.
+   * - Preserves application state and allows idempotent retry.
+   */
+  public async syncDeviceToken(options: SyncDeviceTokenOptions = {}): Promise<DeviceSyncResult> {
+    const shouldNotify = options.notifyOnError ?? true;
+    const storage = getStorageModule();
+
+    // 1. Resolve Push Token
+    let pushToken = options.pushToken?.trim();
+    if (!pushToken) {
+      pushToken = this.cachedPushToken ?? undefined;
+    }
+    if (!pushToken && storage) {
+      const stored = await storage.SecureCredentialStore.getItem(
+        storage.STORAGE_KEYS.RECIPIENT_PUSH_TOKEN
+      );
+      pushToken = stored?.value?.trim() ?? undefined;
+    }
+
+    if (!pushToken) {
+      return {
+        success: false,
+        error: 'No push token available to register. Acquire token first.',
+      };
+    }
+
+    // 2. Check network connectivity using platform / custom APIs
+    const isOnline = await isNetworkAvailable(options.checkConnectivity);
+    if (!isOnline) {
+      const exceptionType = 'NetworkOfflineError';
+      logDeviceSyncError(exceptionType);
+      if (shouldNotify) {
+        displayDeviceSyncNotification(
+          'Network Unavailable',
+          'Internet connection is offline. Device registration will retry once connected.'
+        );
+      }
+      return {
+        success: false,
+        error: 'Network unavailable. Internet connection is required to sync device.',
+        isNetworkError: true,
+        isOffline: true,
+      };
+    }
+
+    // 3. Resolve Cloud URL
+    const storedUrl = storage
+      ? await storage.AppConfigStore.getItem(storage.CONFIG_KEYS.CLOUD_API_BASE_URL)
+      : null;
+    const rawUrl =
+      options.cloudUrl ??
+      options.baseUrl ??
+      storedUrl ??
+      envConfig.cloudApiBaseUrl;
+
+    if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
+      return {
+        success: false,
+        error: 'Cloud backend URL is not configured.',
+      };
+    }
+
+    const validator = getValidateCloudUrl();
+    const validation = validator
+      ? validator(rawUrl)
+      : {
+          isValid: typeof rawUrl === 'string' && rawUrl.trim().length > 0,
+          normalizedUrl: typeof rawUrl === 'string' ? rawUrl.trim().replace(/\/+$/, '') : null,
+        };
+    if (!validation.isValid || !validation.normalizedUrl) {
+      return {
+        success: false,
+        error: validation.error ?? 'Invalid cloud backend URL.',
+      };
+    }
+    const normalizedUrl = validation.normalizedUrl;
+
+    // 4. Resolve Cloud API Key
+    let apiKey = options.apiKey?.trim();
+    if (!apiKey && storage) {
+      const storedKey = await storage.SecureCredentialStore.getItem(
+        storage.STORAGE_KEYS.CLOUD_API_KEY
+      );
+      apiKey = storedKey?.value?.trim() ?? undefined;
+    }
+
+    // 5. Resolve Device ID & Platform
+    const deviceId = await getOrGenerateDeviceId(options.deviceId);
+    const platform = resolvePlatform(options.platform);
+
+    const payload: DeviceRegistrationPayload = {
+      device_id: deviceId,
+      push_token: pushToken,
+      platform,
+    };
+
+    const endpoint = `${normalizedUrl}/api/v1/devices/register`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+
+    if (apiKey) {
+      headers['Authorization'] = `Bearer ${apiKey}`;
+      headers['X-API-Key'] = apiKey;
+    }
+
+    const timeoutMs = options.timeoutMs ?? 10000;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const fetchImpl = options.customFetch ?? globalThis.fetch;
+
+    try {
+      const response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        const data = (await response.json().catch(() => ({}))) as Partial<DeviceRegistrationResponse>;
+        return {
+          success: true,
+          deviceId: data.device_id || deviceId,
+          registeredAt: data.registered_at,
+          statusCode: response.status,
+        };
+      }
+
+      // Handle HTTP error responses
+      const exceptionType =
+        response.status === 401
+          ? 'HttpAuthenticationError'
+          : response.status === 400 || response.status === 422
+          ? 'HttpValidationError'
+          : response.status >= 500
+          ? 'HttpServerError'
+          : 'HttpResponseError';
+
+      logDeviceSyncError(exceptionType, response.status);
+
+      const errorMessage =
+        response.status === 401
+          ? `Cloud rejected device registration (HTTP 401). Verify your API key.`
+          : `Device registration returned HTTP ${response.status}.`;
+
+      if (shouldNotify) {
+        displayDeviceSyncNotification(
+          'Registration Error',
+          'Failed to sync device with cloud server. Please check your settings.'
+        );
+      }
+
+      return {
+        success: false,
+        statusCode: response.status,
+        error: errorMessage,
+        isNetworkError: false,
+      };
+    } catch (err: unknown) {
+      clearTimeout(timeoutId);
+
+      const isTimeout =
+        err instanceof Error && (err.name === 'AbortError' || err.message.includes('aborted'));
+      const exceptionType = isTimeout
+        ? 'TimeoutError'
+        : err instanceof Error
+        ? err.name || 'NetworkError'
+        : 'NetworkError';
+
+      logDeviceSyncError(exceptionType);
+
+      const errorMessage = isTimeout
+        ? `Device registration request timed out after ${timeoutMs / 1000} seconds.`
+        : 'Network unavailable or failed to connect to cloud backend.';
+
+      if (shouldNotify) {
+        displayDeviceSyncNotification(
+          'Connection Failed',
+          'Could not reach cloud server. Device registration will retry when connected.'
+        );
+      }
+
+      return {
+        success: false,
+        error: errorMessage,
+        isNetworkError: true,
+      };
+    }
+  }
+
   private removeSubscription(
     subscription: Notifications.EventSubscription,
     list: Notifications.EventSubscription[]
@@ -463,3 +854,6 @@ export class NotificationService {
 }
 
 export const notificationService = NotificationService.getInstance();
+export const syncDeviceToken = (options?: SyncDeviceTokenOptions) =>
+  notificationService.syncDeviceToken(options);
+
