@@ -128,9 +128,9 @@
 - [x] Delivery channel selector with mutual exclusion enforcement
 - [x] Session duration persistence on reminders (schema migration v3) and scheduler concurrency locking (`schedulerLock.ts`)
 
-### Phase 4.6: End-to-End Cloud Push Wiring (Active Focus - docs/PHASE_4_6_SPEC.md)
-- [ ] Task 1 (Backend): Real Expo Push Provider (`cloud/notifications/expo_provider.py`)
-- [ ] Task 2 (Backend): Device Registration API Endpoint (`cloud/api/routes/devices.py`)
-- [ ] Task 3 (Frontend): Device Push Token Sync & Handshake with Network Resilience (`frontend/src/services/notifications.ts`, `connection.ts`)
-- [ ] Task 4 (Frontend): Set Proposal Default to Cloud (`frontend/src/services/proposalService.ts`, `ProposalCard.tsx`)
-- [ ] Task 5 (Frontend): Execution Bridge with Graceful Local Fallback (`frontend/src/services/proposalExecutionService.ts`)
+### Phase 4.6: End-to-End Cloud Push Wiring (Completed - docs/PHASE_4_6_SPEC.md)
+- [x] Task 1 (Backend): Real Expo Push Provider (`cloud/notifications/expo_provider.py`)
+- [x] Task 2 (Backend): Device Registration API Endpoint (`cloud/api/routes/devices.py`)
+- [x] Task 3 (Frontend): Device Push Token Sync & Handshake with Network Resilience (`frontend/src/services/notifications.ts`, `connection.ts`)
+- [x] Task 4 (Frontend): Set Proposal Default to Cloud (`frontend/src/services/proposalService.ts`, `ProposalCard.tsx`)
+- [x] Task 5 (Frontend): Execution Bridge with Graceful Local Fallback (`frontend/src/services/proposalExecutionService.ts`)
