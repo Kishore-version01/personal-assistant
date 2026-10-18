@@ -1,8 +1,46 @@
 // Mocks for React Native and Expo in Node Jest
-jest.mock('react-native', () => ({
-  Platform: { OS: 'ios', select: (obj: any) => obj.ios || obj.default },
-  AppState: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
-}));
+jest.mock('react-native', () => {
+  const React = require('react');
+  const createMockComponent = (name: string) => {
+    return React.forwardRef((allProps: any, ref: any) => {
+      const {
+        accessibilityRole,
+        accessibilityState,
+        testID,
+        style,
+        onPress,
+        disabled,
+        editable,
+        placeholder,
+        placeholderTextColor,
+        onChangeText,
+        value,
+        children,
+        ...rest
+      } = allProps;
+      return React.createElement(
+        name.toLowerCase(),
+        {
+          'data-testid': testID,
+          'data-role': accessibilityRole,
+          ref,
+          ...rest,
+        },
+        children
+      );
+    });
+  };
+  return {
+    Platform: { OS: 'ios', select: (obj: any) => obj.ios || obj.default },
+    AppState: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+    StyleSheet: { create: (styles: any) => styles },
+    View: createMockComponent('View'),
+    Text: createMockComponent('Text'),
+    TouchableOpacity: createMockComponent('TouchableOpacity'),
+    TextInput: createMockComponent('TextInput'),
+    ActivityIndicator: createMockComponent('ActivityIndicator'),
+  };
+});
 jest.mock('expo', () => ({
   isRunningInExpoGo: () => false,
 }));
@@ -26,6 +64,9 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   removeItem: jest.fn().mockResolvedValue(undefined),
 }));
 
+import React from 'react';
+// @ts-ignore
+import { renderToStaticMarkup } from 'react-dom/server';
 import { InMemorySQLiteDatabase } from '../db/inMemoryDatabase';
 import { runMigrations, CURRENT_SCHEMA_VERSION } from '../db/schema';
 import { DatabaseManager } from '../db/database';
@@ -37,6 +78,8 @@ import { ProposalService } from '../services/proposalService';
 import { ProposalExecutionService } from '../services/proposalExecutionService';
 import { ChatPipelineService } from '../services/chatPipeline';
 import { LocalNotificationScheduler } from '../services/localScheduler';
+import { ProposalCard } from '../components/ProposalCard';
+import { LocalProposal } from '../db/types';
 
 describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
   let db: InMemorySQLiteDatabase;
@@ -82,7 +125,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
   });
 
   describe('A. Proposal Lifecycle & Persistence', () => {
-    it('creates and persists a local reminder proposal in pending_approval state', async () => {
+    it('creates and persists a proposal defaulting to cloud in pending_approval state', async () => {
       const conv = await convRepo.create({ title: 'Lifecycle Conv' });
       const scheduledTime = new Date('2026-10-10T18:00:00Z');
 
@@ -99,10 +142,14 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
       expect(proposal.title).toBe('Reminder: Study Calculus');
       expect(proposal.status).toBe('pending_approval');
       expect(proposal.version).toBe(1);
-      expect(proposal.delivery_method).toBe('local');
+      expect(proposal.delivery_method).toBe('cloud');
       expect(proposal.feasibility_status).toBe('feasible');
       expect(proposal.approval_timestamp).toBeNull();
       expect(proposal.execution_status).toBe('none');
+
+      const actions = JSON.parse(proposal.proposed_actions);
+      expect(actions.length).toBe(1);
+      expect(actions[0].delivery_method).toBe('cloud');
 
       // CORE PRINCIPLE: Generating a proposal does NOT execute it
       const activeReminders = await reminderRepo.getActiveReminders();
@@ -114,6 +161,24 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
       expect(fetched).not.toBeNull();
       expect(fetched?.id).toBe(proposal.id);
       expect(fetched?.status).toBe('pending_approval');
+      expect(fetched?.delivery_method).toBe('cloud');
+    });
+
+    it('allows manually creating a reminder proposal with local delivery_method', async () => {
+      const conv = await convRepo.create({ title: 'Manual Local Conv' });
+      const scheduledTime = new Date('2026-10-10T18:00:00Z');
+
+      const proposal = await proposalService.createReminderProposal({
+        conversationId: conv.id,
+        title: 'Offline Study',
+        scheduledAt: scheduledTime,
+        deliveryMethod: 'local',
+        referenceTime: fixedNow,
+      });
+
+      expect(proposal.delivery_method).toBe('local');
+      const actions = JSON.parse(proposal.proposed_actions);
+      expect(actions[0].delivery_method).toBe('local');
     });
 
     it('survives database restart and retains pending proposals with valid state', async () => {
@@ -133,10 +198,11 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
       expect(restored).not.toBeNull();
       expect(restored?.status).toBe('pending_approval');
       expect(restored?.version).toBe(1);
+      expect(restored?.delivery_method).toBe('cloud');
       expect(restored?.title).toBe('Reminder: Review PRs');
     });
 
-    it('creates a multi-session schedule proposal and validates constraints', async () => {
+    it('creates a multi-session schedule proposal defaulting to cloud and validates constraints', async () => {
       const conv = await convRepo.create({ title: 'Schedule Conv' });
 
       const schedule = await proposalService.createScheduleProposal({
@@ -160,10 +226,77 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
 
       expect(schedule.proposal_type).toBe('schedule');
       expect(schedule.status).toBe('pending_approval');
+      expect(schedule.delivery_method).toBe('cloud');
       const actions = JSON.parse(schedule.proposed_actions);
       expect(actions.length).toBe(2);
       expect(actions[0].title).toBe('Session 1: Algebra');
+      expect(actions[0].delivery_method).toBe('cloud');
       expect(actions[1].title).toBe('Session 2: Calculus');
+      expect(actions[1].delivery_method).toBe('cloud');
+    });
+
+    it('creates a schedule proposal with explicit local deliveryMethod and per-session overrides', async () => {
+      const conv = await convRepo.create({ title: 'Schedule Local Conv' });
+
+      const schedule = await proposalService.createScheduleProposal({
+        conversationId: conv.id,
+        title: 'Mixed Plan',
+        description: 'Mixed delivery sessions',
+        deliveryMethod: 'local',
+        sessions: [
+          {
+            title: 'Session 1: Inherited Local',
+            scheduledAt: new Date('2026-10-10T15:00:00Z'),
+            durationMins: 45,
+          },
+          {
+            title: 'Session 2: Explicit Cloud Override',
+            scheduledAt: new Date('2026-10-10T17:00:00Z'),
+            durationMins: 45,
+            deliveryMethod: 'cloud',
+          },
+        ],
+        referenceTime: fixedNow,
+      });
+
+      expect(schedule.delivery_method).toBe('local');
+      const actions = JSON.parse(schedule.proposed_actions);
+      expect(actions[0].delivery_method).toBe('local');
+      expect(actions[1].delivery_method).toBe('cloud');
+    });
+
+    it('allows editing proposal to toggle deliveryMethod between cloud and local', async () => {
+      const conv = await convRepo.create({ title: 'Toggle Delivery Conv' });
+      const proposal = await proposalService.createReminderProposal({
+        conversationId: conv.id,
+        title: 'Default Cloud Proposal',
+        scheduledAt: new Date('2026-10-10T18:00:00Z'),
+        referenceTime: fixedNow,
+      });
+
+      expect(proposal.delivery_method).toBe('cloud');
+
+      // Edit to local
+      const editedToLocal = await proposalService.editProposal(
+        proposal.id,
+        1,
+        { deliveryMethod: 'local' },
+        fixedNow
+      );
+      expect(editedToLocal.delivery_method).toBe('local');
+      const localActions = JSON.parse(editedToLocal.proposed_actions);
+      expect(localActions[0].delivery_method).toBe('local');
+
+      // Edit back to cloud
+      const editedToCloud = await proposalService.editProposal(
+        proposal.id,
+        2,
+        { deliveryMethod: 'cloud' },
+        fixedNow
+      );
+      expect(editedToCloud.delivery_method).toBe('cloud');
+      const cloudActions = JSON.parse(editedToCloud.proposed_actions);
+      expect(cloudActions[0].delivery_method).toBe('cloud');
     });
   });
 
@@ -174,6 +307,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         conversationId: conv.id,
         title: 'Call Doctor',
         scheduledAt: new Date('2026-10-10T16:00:00Z'),
+        deliveryMethod: 'local',
         referenceTime: fixedNow,
       });
 
@@ -198,6 +332,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         conversationId: conv.id,
         title: 'Unwanted Reminder',
         scheduledAt: new Date('2026-10-10T19:00:00Z'),
+        deliveryMethod: 'local',
         referenceTime: fixedNow,
       });
 
@@ -221,6 +356,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         conversationId: conv.id,
         title: 'Outdated Action',
         scheduledAt: new Date('2026-10-10T19:00:00Z'),
+        deliveryMethod: 'local',
         referenceTime: fixedNow,
       });
 
@@ -237,6 +373,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         conversationId: conv.id,
         title: 'Original Title',
         scheduledAt: new Date('2026-10-10T18:00:00Z'),
+        deliveryMethod: 'local',
         referenceTime: fixedNow,
       });
 
@@ -261,6 +398,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         conversationId: conv.id,
         title: 'First Draft',
         scheduledAt: new Date('2026-10-10T17:00:00Z'),
+        deliveryMethod: 'local',
         referenceTime: fixedNow,
       });
 
@@ -298,6 +436,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         conversationId: conv.id,
         title: 'Single Reminder',
         scheduledAt: new Date('2026-10-10T19:00:00Z'),
+        deliveryMethod: 'local',
         referenceTime: fixedNow,
       });
 
@@ -324,6 +463,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         conversationId: conv.id,
         title: 'Drink Water',
         scheduledAt: new Date('2026-10-10T15:30:00Z'),
+        deliveryMethod: 'local',
         referenceTime: fixedNow,
       });
 
@@ -351,6 +491,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         conversationId: conv.id,
         title: 'Gym Workout',
         scheduledAt: new Date('2026-10-10T18:00:00Z'),
+        deliveryMethod: 'local',
         referenceTime: fixedNow,
       });
 
@@ -381,6 +522,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         conversationId: conv.id,
         title: 'Dentist Checkup',
         scheduledAt: new Date('2026-10-10T17:00:00Z'),
+        deliveryMethod: 'local',
         referenceTime: fixedNow,
       });
 
@@ -403,7 +545,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
   });
 
   describe('D. Cloud Delivery Boundary Enforcement', () => {
-    it('defers cloud proposals to Phase 4.6 without making cloud network calls', async () => {
+    it('defers cloud proposals to Phase 4.6 without making cloud network calls (explicit cloud)', async () => {
       const fetchSpy = jest.fn();
       (globalThis as any).fetch = fetchSpy;
 
@@ -432,10 +574,34 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
       // No OS notifications scheduled locally for deferred cloud proposals
       expect(mockScheduler.scheduleReminder).not.toHaveBeenCalled();
     });
+
+    it('defers cloud proposals to Phase 4.6 when deliveryMethod is omitted (defaults to cloud)', async () => {
+      const fetchSpy = jest.fn();
+      (globalThis as any).fetch = fetchSpy;
+
+      const conv = await convRepo.create({ title: 'Cloud Default Boundary Conv' });
+      // deliveryMethod omitted -> defaults to cloud
+      const proposal = await proposalService.createReminderProposal({
+        conversationId: conv.id,
+        title: 'Sync Default Cloud',
+        scheduledAt: new Date('2026-10-10T19:00:00Z'),
+        referenceTime: fixedNow,
+      });
+
+      expect(proposal.delivery_method).toBe('cloud');
+
+      const result = await proposalExecutionService.approveAndExecute(proposal.id, 1);
+
+      expect(result.success).toBe(true);
+      expect(result.proposal.status).toBe('approved');
+      expect(result.proposal.execution_status).toBe('deferred_to_phase_4_6');
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(mockScheduler.scheduleReminder).not.toHaveBeenCalled();
+    });
   });
 
   describe('E. Chat Pipeline Proposal Staging Integration', () => {
-    it('stages a reminder as a proposal instead of executing immediately when stageAsProposal is true', async () => {
+    it('stages a reminder as a proposal defaulting to cloud, and executes on-device when manually toggled to local', async () => {
       const msgRepo = new MessageRepository(async () => db);
       const pipeline = new ChatPipelineService(
         msgRepo,
@@ -457,22 +623,33 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         { stageAsProposal: true, referenceTime: fixedNow }
       );
 
-      // Proposal is created
+      // Proposal is created and defaults to cloud!
       expect(result.proposal).toBeDefined();
       expect(result.proposal?.title).toContain('study physics');
       expect(result.proposal?.status).toBe('pending_approval');
+      expect(result.proposal?.delivery_method).toBe('cloud');
       expect(result.assistantMessage.content).toContain('prepared a proposal');
 
       // CORE PRINCIPLE: 0 reminders persisted/scheduled before approval!
       const reminders = await reminderRepo.getActiveReminders();
       expect(reminders.length).toBe(0);
 
-      // Now explicit user approval is performed
-      const execResult = await proposalExecutionService.approveAndExecute(
+      // User can manually edit proposal to 'local' via UI toggle
+      const editedProposal = await proposalService.editProposal(
         result.proposal!.id,
-        result.proposal!.version
+        result.proposal!.version,
+        { deliveryMethod: 'local' },
+        fixedNow
+      );
+      expect(editedProposal.delivery_method).toBe('local');
+
+      // Now explicit user approval is performed on the local proposal
+      const execResult = await proposalExecutionService.approveAndExecute(
+        editedProposal.id,
+        editedProposal.version
       );
       expect(execResult.success).toBe(true);
+      expect(execResult.proposal.status).toBe('executed');
 
       // Now 1 reminder is active
       const activeReminders = await reminderRepo.getActiveReminders();
@@ -489,6 +666,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Concurrent Task',
           scheduledAt: new Date('2026-10-10T16:00:00Z'),
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -525,6 +703,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Original Title',
           scheduledAt: new Date('2026-10-10T17:00:00Z'),
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -554,6 +733,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'First Plan',
           scheduledAt: new Date('2026-10-10T18:00:00Z'),
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -580,6 +760,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Interrupted Before DB',
           scheduledAt: new Date('2026-10-10T18:00:00Z'),
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -607,6 +788,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Future Study Reminder',
           scheduledAt: futureDate,
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -647,6 +829,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Past Due Reminder',
           scheduledAt: pastDate,
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -684,6 +867,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Completed Task',
           scheduledAt: futureDate,
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -719,6 +903,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Metadata Match Task',
           scheduledAt: futureDate,
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -760,6 +945,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Uncertain Task',
           scheduledAt: new Date('2026-10-10T20:00:00Z'),
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -784,6 +970,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Pending Proposal',
           scheduledAt: new Date('2026-10-10T20:00:00Z'),
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -791,6 +978,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Rejected Proposal',
           scheduledAt: new Date('2026-10-10T20:00:00Z'),
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
         await proposalService.rejectProposal(rejectedProp.id, 1);
@@ -814,6 +1002,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           conversationId: conv.id,
           title: 'Retry Task',
           scheduledAt: new Date('2026-10-10T20:00:00Z'),
+          deliveryMethod: 'local',
           referenceTime: fixedNow,
         });
 
@@ -854,6 +1043,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
             conversationId: conv.id,
             title: 'Identical Task',
             scheduledAt: scheduledDate,
+            deliveryMethod: 'local',
             referenceTime: fixedNow,
           });
 
@@ -889,6 +1079,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
             conversationId: conv.id,
             title: 'Rescheduled Task',
             scheduledAt: new Date('2026-10-10T22:00:00Z'), // Proposed time: 22:00
+            deliveryMethod: 'local',
             referenceTime: fixedNow,
           });
 
@@ -921,6 +1112,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
             conversationId: conv.id,
             title: 'Action Proposed Title',
             scheduledAt: scheduledDate,
+            deliveryMethod: 'local',
             referenceTime: fixedNow,
           });
 
@@ -949,6 +1141,7 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
             conversationId: conv.id,
             title: 'Colliding Task D',
             scheduledAt: new Date('2026-10-10T21:00:00Z'),
+            deliveryMethod: 'local',
             referenceTime: fixedNow,
           });
 
@@ -979,6 +1172,102 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
           expect(mockScheduler.scheduleReminder).not.toHaveBeenCalled();
         });
       });
+    });
+  });
+
+  describe('G. ProposalCard UI Component & Delivery Toggle', () => {
+    const makeProposal = (overrides?: Partial<LocalProposal>): LocalProposal => ({
+      id: 'prop-test-1',
+      conversation_id: 'conv-test-1',
+      message_id: null,
+      proposal_type: 'reminder',
+      title: 'Reminder: Test Proposal',
+      description: 'Schedule a cloud reminder for "Test Proposal".',
+      proposed_actions: JSON.stringify([
+        {
+          id: 'action-1',
+          action_type: 'create_reminder',
+          title: 'Test Proposal',
+          scheduled_at: new Date('2026-10-15T10:00:00Z').toISOString(),
+          delivery_method: 'cloud',
+        },
+      ]),
+      delivery_method: 'cloud',
+      feasibility_status: 'feasible',
+      warnings: null,
+      status: 'pending_approval',
+      version: 1,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      approval_timestamp: null,
+      execution_status: 'none',
+      execution_result: null,
+      ...overrides,
+    });
+
+    it('renders proposal card with Cloud delivery badge by default', () => {
+      const proposal = makeProposal({ delivery_method: 'cloud' });
+      const html = renderToStaticMarkup(
+        React.createElement(ProposalCard, {
+          proposal,
+          onApprove: jest.fn(),
+          onReject: jest.fn(),
+          onEdit: jest.fn(),
+        })
+      );
+
+      expect(html).toContain('☁️ Cloud Delivery (Phase 4.6)');
+      expect(html).not.toContain('📱 Local On-Device Delivery');
+    });
+
+    it('renders proposal card with Local delivery badge when manually set to local', () => {
+      const proposal = makeProposal({ delivery_method: 'local' });
+      const html = renderToStaticMarkup(
+        React.createElement(ProposalCard, {
+          proposal,
+          onApprove: jest.fn(),
+          onReject: jest.fn(),
+          onEdit: jest.fn(),
+        })
+      );
+
+      expect(html).toContain('📱 Local On-Device Delivery');
+      expect(html).not.toContain('☁️ Cloud Delivery (Phase 4.6)');
+    });
+
+    it('falls back gracefully to Cloud delivery if delivery_method is missing or undefined', () => {
+      const proposal = makeProposal({ delivery_method: undefined as any });
+      const html = renderToStaticMarkup(
+        React.createElement(ProposalCard, {
+          proposal,
+          onApprove: jest.fn(),
+          onReject: jest.fn(),
+          onEdit: jest.fn(),
+        })
+      );
+
+      expect(html).toContain('☁️ Cloud Delivery (Phase 4.6)');
+    });
+
+    it('renders edit form with radio buttons for both Local Device and Cloud, pre-selecting Cloud by default', () => {
+      const proposal = makeProposal();
+      const html = renderToStaticMarkup(
+        React.createElement(ProposalCard, {
+          proposal,
+          onApprove: jest.fn(),
+          onReject: jest.fn(),
+          onEdit: jest.fn(),
+          initialEditing: true,
+        })
+      );
+
+      // Verify delivery toggle label and radio buttons exist in edit mode
+      expect(html).toContain('Delivery Method:');
+      expect(html).toContain('📱 Local Device');
+      expect(html).toContain('☁️ Cloud (Phase 4.6)');
+      expect(html).toContain('proposal-delivery-local-btn');
+      expect(html).toContain('proposal-delivery-cloud-btn');
+      expect(html).toContain('radiogroup');
     });
   });
 });
