@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -24,6 +24,7 @@ export interface ProposalCardProps {
   ) => Promise<void>;
   onRetry?: (proposalId: string) => Promise<void>;
   isProcessing?: boolean;
+  initialEditing?: boolean;
 }
 
 export function ProposalCard({
@@ -33,15 +34,21 @@ export function ProposalCard({
   onEdit,
   onRetry,
   isProcessing = false,
+  initialEditing = false,
 }: ProposalCardProps) {
-  const [isEditing, setIsEditing] = useState(false);
+  const [isEditing, setIsEditing] = useState(initialEditing);
   const [editTitle, setEditTitle] = useState(proposal.title.replace(/^Reminder:\s*/i, ''));
   const [editTime, setEditTime] = useState('');
   const [editDeliveryMethod, setEditDeliveryMethod] = useState<DeliveryMethod>(
-    proposal.delivery_method
+    proposal.delivery_method || 'cloud'
   );
   const [cardBusy, setCardBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditTitle(proposal.title.replace(/^Reminder:\s*/i, ''));
+    setEditDeliveryMethod(proposal.delivery_method || 'cloud');
+  }, [proposal.title, proposal.delivery_method]);
 
   // Parse actions
   let actions: ProposedActionItem[] = [];
@@ -203,22 +210,24 @@ export function ProposalCard({
       {/* Metadata Badges (Delivery & Feasibility) */}
       <View style={styles.metaRow}>
         <View
+          testID="proposal-delivery-badge"
           style={[
             styles.deliveryBadge,
-            proposal.delivery_method === 'cloud'
+            (proposal.delivery_method || 'cloud') === 'cloud'
               ? styles.deliveryBadgeCloud
               : styles.deliveryBadgeLocal,
           ]}
         >
           <Text
+            testID="proposal-delivery-badge-text"
             style={[
               styles.deliveryBadgeText,
-              proposal.delivery_method === 'cloud'
+              (proposal.delivery_method || 'cloud') === 'cloud'
                 ? styles.deliveryTextCloud
                 : styles.deliveryTextLocal,
             ]}
           >
-            {proposal.delivery_method === 'cloud'
+            {(proposal.delivery_method || 'cloud') === 'cloud'
               ? '☁️ Cloud Delivery (Phase 4.6)'
               : '📱 Local On-Device Delivery'}
           </Text>
@@ -305,8 +314,11 @@ export function ProposalCard({
           />
 
           <Text style={styles.fieldLabel}>Delivery Method:</Text>
-          <View style={styles.deliveryToggleRow}>
+          <View style={styles.deliveryToggleRow} accessibilityRole="radiogroup">
             <TouchableOpacity
+              testID="proposal-delivery-local-btn"
+              accessibilityRole="radio"
+              accessibilityState={{ selected: editDeliveryMethod === 'local' }}
               style={[
                 styles.toggleBtn,
                 editDeliveryMethod === 'local' && styles.toggleBtnActive,
@@ -325,6 +337,9 @@ export function ProposalCard({
             </TouchableOpacity>
 
             <TouchableOpacity
+              testID="proposal-delivery-cloud-btn"
+              accessibilityRole="radio"
+              accessibilityState={{ selected: editDeliveryMethod === 'cloud' }}
               style={[
                 styles.toggleBtn,
                 editDeliveryMethod === 'cloud' && styles.toggleBtnActive,

@@ -70,7 +70,7 @@ export class ProposalService {
       warnings.push('The proposed time is already in the past. It will trigger immediately if approved.');
     }
 
-    const deliveryMethod: DeliveryMethod = params.deliveryMethod ?? 'local';
+    const deliveryMethod: DeliveryMethod = params.deliveryMethod ?? 'cloud';
     if (deliveryMethod === 'cloud') {
       warnings.push('Cloud delivery requested: Cloud synchronization and commit are scheduled for Phase 4.6.');
     }
@@ -134,7 +134,7 @@ export class ProposalService {
         hasPastSession = true;
       }
 
-      const method: DeliveryMethod = sess.deliveryMethod ?? params.deliveryMethod ?? 'local';
+      const method: DeliveryMethod = sess.deliveryMethod ?? params.deliveryMethod ?? 'cloud';
 
       proposedActions.push({
         id: generateId(),
@@ -150,7 +150,7 @@ export class ProposalService {
       warnings.push('One or more proposed sessions are scheduled in the past or immediately.');
     }
 
-    const deliveryMethod: DeliveryMethod = params.deliveryMethod ?? 'local';
+    const deliveryMethod: DeliveryMethod = params.deliveryMethod ?? 'cloud';
     if (deliveryMethod === 'cloud') {
       warnings.push('Cloud delivery requested: Cloud synchronization and commit are deferred to Phase 4.6.');
     }
