@@ -30,6 +30,8 @@ class InMemorySessionRepository(SessionRepository):
         self._plans: dict[str, dict[str, Any]] = {}
         # list of session record dicts
         self._sessions: list[dict[str, Any]] = []
+        # device_id -> device record dict
+        self._devices: dict[str, dict[str, Any]] = {}
 
     def atomic_commit_plan(self, plan: ActionPlan) -> CommitResult:
         """Atomically persist an ActionPlan in memory with idempotency and conflict checking."""
@@ -366,9 +368,62 @@ class InMemorySessionRepository(SessionRepository):
             matching = [s for s in self._sessions if s["approval_id"] == approval_id]
             return copy.deepcopy(matching)
 
+    def upsert_device(
+        self,
+        device_id: str,
+        push_token: str,
+        platform: str = "unknown",
+    ) -> dict[str, Any]:
+        """Atomically upsert a device registration in memory."""
+        if not device_id or not isinstance(device_id, str) or not device_id.strip():
+            raise RepositoryError("device_id must be a non-empty string.")
+        if not push_token or not isinstance(push_token, str) or not push_token.strip():
+            raise RepositoryError("push_token must be a non-empty string.")
+
+        clean_device_id = device_id.strip()
+        clean_push_token = push_token.strip()
+        clean_platform = (platform or "unknown").strip().lower()
+
+        now_utc = datetime.now(timezone.utc)
+
+        with self._lock:
+            existing = self._devices.get(clean_device_id)
+            if existing is not None:
+                existing["push_token"] = clean_push_token
+                existing["platform"] = clean_platform
+                existing["updated_at"] = now_utc
+            else:
+                self._devices[clean_device_id] = {
+                    "device_id": clean_device_id,
+                    "push_token": clean_push_token,
+                    "platform": clean_platform,
+                    "created_at": now_utc,
+                    "updated_at": now_utc,
+                }
+
+            return {
+                "status": "registered",
+                "device_id": clean_device_id,
+                "push_token": clean_push_token,
+                "platform": clean_platform,
+                "registered_at": now_utc,
+            }
+
+    def get_device(self, device_id: str) -> dict[str, Any] | None:
+        """Retrieve a device record by device_id if present."""
+        if not device_id or not isinstance(device_id, str) or not device_id.strip():
+            raise RepositoryError("device_id must be a non-empty string.")
+
+        with self._lock:
+            record = self._devices.get(device_id.strip())
+            if record is None:
+                return None
+            return copy.deepcopy(record)
+
     def clear(self) -> None:
         """Clear all in-memory repository state."""
         with self._lock:
             self._plans.clear()
             self._sessions.clear()
+            self._devices.clear()
 
