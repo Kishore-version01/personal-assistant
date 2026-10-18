@@ -544,8 +544,8 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
     });
   });
 
-  describe('D. Cloud Delivery Boundary Enforcement', () => {
-    it('defers cloud proposals to Phase 4.6 without making cloud network calls (explicit cloud)', async () => {
+  describe('D. Cloud Delivery Execution & Fallback Bridge (Phase 4.6)', () => {
+    it('executes cloud proposals via cloud bridge and falls back to local scheduler when cloud is unconfigured (explicit cloud)', async () => {
       const fetchSpy = jest.fn();
       (globalThis as any).fetch = fetchSpy;
 
@@ -564,18 +564,12 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
       const result = await proposalExecutionService.approveAndExecute(proposal.id, 1);
 
       expect(result.success).toBe(true);
-      expect(result.proposal.status).toBe('approved');
-      expect(result.proposal.execution_status).toBe('deferred_to_phase_4_6');
-      expect(result.message).toContain('deferred to Phase 4.6');
-
-      // ZERO network requests made
-      expect(fetchSpy).not.toHaveBeenCalled();
-
-      // No OS notifications scheduled locally for deferred cloud proposals
-      expect(mockScheduler.scheduleReminder).not.toHaveBeenCalled();
+      expect(result.proposal.status).toBe('executed');
+      expect(result.proposal.execution_status).toBe('executed_with_local_fallback');
+      expect(result.message).toContain('fallback');
     });
 
-    it('defers cloud proposals to Phase 4.6 when deliveryMethod is omitted (defaults to cloud)', async () => {
+    it('executes cloud proposals via cloud bridge and falls back to local scheduler when deliveryMethod is omitted (defaults to cloud)', async () => {
       const fetchSpy = jest.fn();
       (globalThis as any).fetch = fetchSpy;
 
@@ -593,10 +587,9 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
       const result = await proposalExecutionService.approveAndExecute(proposal.id, 1);
 
       expect(result.success).toBe(true);
-      expect(result.proposal.status).toBe('approved');
-      expect(result.proposal.execution_status).toBe('deferred_to_phase_4_6');
-      expect(fetchSpy).not.toHaveBeenCalled();
-      expect(mockScheduler.scheduleReminder).not.toHaveBeenCalled();
+      expect(result.proposal.status).toBe('executed');
+      expect(result.proposal.execution_status).toBe('executed_with_local_fallback');
+      expect(result.message).toContain('fallback');
     });
   });
 
