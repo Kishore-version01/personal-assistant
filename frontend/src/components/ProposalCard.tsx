@@ -69,8 +69,11 @@ export function ProposalCard({
   }
 
   const firstAction = actions[0];
-  const scheduledTimeStr = firstAction
-    ? new Date(firstAction.scheduled_at).toLocaleString()
+  const scheduledTimeStr = firstAction && firstAction.scheduled_at
+    ? (() => {
+        const d = new Date(firstAction.scheduled_at);
+        return !isNaN(d.getTime()) ? d.toLocaleString() : String(firstAction.scheduled_at);
+      })()
     : null;
 
   const handleApprove = async () => {
@@ -264,9 +267,11 @@ export function ProposalCard({
           </View>
           <View style={styles.sessionsList}>
             {actions.map((act, idx) => {
-              const actTime = act.scheduled_at
-                ? new Date(act.scheduled_at).toLocaleString()
-                : '';
+              let actTime = '';
+              if (act.scheduled_at) {
+                const d = new Date(act.scheduled_at);
+                actTime = !isNaN(d.getTime()) ? d.toLocaleString() : String(act.scheduled_at);
+              }
               return (
                 <View key={act.id || idx} style={styles.sessionItem}>
                   <View style={styles.sessionIndexPill}>

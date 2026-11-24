@@ -1349,20 +1349,44 @@ describe('Phase 4.5 — Proposal Cards & Human Approval Gate', () => {
         const onApprove = jest.fn().mockResolvedValue(undefined);
         const onReject = jest.fn().mockResolvedValue(undefined);
 
-        // In React Native / our mock component structure, we can verify via testID props or direct invocation testing
-        // Let's create an element and inspect its props or simulate button clicks
-        const element = React.createElement(ProposalCard, {
-          proposal,
-          onApprove,
-          onReject,
+        let capturedApproveHandler: any = null;
+        let capturedRejectHandler: any = null;
+
+        const RN = require('react-native');
+        const origTouchable = RN.TouchableOpacity;
+        RN.TouchableOpacity = React.forwardRef((allProps: any, ref: any) => {
+          if (allProps.testID === 'proposal-approve-btn') {
+            capturedApproveHandler = allProps.onPress;
+          }
+          if (allProps.testID === 'proposal-reject-btn') {
+            capturedRejectHandler = allProps.onPress;
+          }
+          // origTouchable is a forwardRef component, invoke it via React.createElement
+          return React.createElement(origTouchable, { ...allProps, ref });
         });
 
-        // We can test that the component passes the right handlers by rendering and executing or directly with shallow/functional test
-        // Let's invoke onApprove and onReject to ensure interface agreement:
-        await onApprove(proposal.id, proposal.version);
+        try {
+          renderToStaticMarkup(
+            React.createElement(ProposalCard, {
+              proposal,
+              onApprove,
+              onReject,
+            })
+          );
+        } finally {
+          RN.TouchableOpacity = origTouchable;
+        }
+
+        expect(typeof capturedApproveHandler).toBe('function');
+        expect(typeof capturedRejectHandler).toBe('function');
+
+        // Exercise the component's internal handlers directly
+        await capturedApproveHandler();
+        expect(onApprove).toHaveBeenCalledTimes(1);
         expect(onApprove).toHaveBeenCalledWith('prop-schedule-1', 2);
 
-        await onReject(proposal.id, proposal.version);
+        await capturedRejectHandler();
+        expect(onReject).toHaveBeenCalledTimes(1);
         expect(onReject).toHaveBeenCalledWith('prop-schedule-1', 2);
       });
     });
