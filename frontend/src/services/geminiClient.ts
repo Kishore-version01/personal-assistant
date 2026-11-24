@@ -2,11 +2,25 @@ import { SecureCredentialStore, STORAGE_KEYS } from '../config/storage';
 import { GEMINI_API_BASE_URL, DEFAULT_GEMINI_TEST_MODEL } from './connection';
 import { privacyPolicyService } from './privacyPolicy';
 
+export interface ProposedSessionItem {
+  title: string;
+  scheduled_at: string; // ISO-8601 UTC
+  duration_minutes: number;
+}
+
+export interface ProposedSchedulePlan {
+  title: string;
+  explanation: string;
+  sessions: ProposedSessionItem[];
+}
+
 export interface GeminiChatRequest {
   prompt: string;
   memoryContext?: string;
   isRouterEscalated: boolean; // MANDATORY: Must explicitly confirm router escalation
   timeoutMs?: number;
+  referenceTimeISO?: string;
+  timezone?: string;
 }
 
 export interface GeminiChatResponse {
@@ -16,7 +30,53 @@ export interface GeminiChatResponse {
   route: 'gemini' | 'privacy_blocked' | 'error';
   statusCode?: number;
   debugTransmittedPrompt?: string; // Explicitly inspectable for development privacy auditing
+  proposalPlan?: ProposedSchedulePlan;
 }
+
+export const CREATE_SCHEDULE_PROPOSAL_TOOL = {
+  functionDeclarations: [
+    {
+      name: 'create_schedule_proposal',
+      description: 'Propose a structured schedule or study plan consisting of one or more timed sessions.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          title: {
+            type: 'STRING',
+            description: 'A descriptive title for the overall plan or schedule.',
+          },
+          explanation: {
+            type: 'STRING',
+            description: 'Conversational explanation of the schedule and why it was structured this way.',
+          },
+          sessions: {
+            type: 'ARRAY',
+            description: 'The list of scheduled session items.',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                title: {
+                  type: 'STRING',
+                  description: 'The specific topic or activity for this session.',
+                },
+                scheduled_at: {
+                  type: 'STRING',
+                  description: 'ISO-8601 UTC formatted datetime string when the session starts (e.g. 2026-11-25T14:00:00.000Z).',
+                },
+                duration_minutes: {
+                  type: 'INTEGER',
+                  description: 'Duration of the session in minutes.',
+                },
+              },
+              required: ['title', 'scheduled_at', 'duration_minutes'],
+            },
+          },
+        },
+        required: ['title', 'explanation', 'sessions'],
+      },
+    },
+  ],
+};
 
 /**
  * Direct, privacy-enforced Google Gemini REST inference client.
@@ -65,6 +125,9 @@ export class GeminiChatService {
       promptText = `${request.memoryContext.trim()}\n\nUser Question: ${promptText}`;
     }
 
+    const referenceTimeISO = request.referenceTimeISO ?? new Date().toISOString();
+    const timezone = request.timezone ?? (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC') ?? 'UTC';
+
     const endpoint = `${GEMINI_API_BASE_URL}/${DEFAULT_GEMINI_TEST_MODEL}:generateContent`;
     const timeoutMs = request.timeoutMs ?? 15000;
     const controller = new AbortController();
@@ -84,6 +147,14 @@ export class GeminiChatService {
               parts: [{ text: promptText }],
             },
           ],
+          tools: [CREATE_SCHEDULE_PROPOSAL_TOOL],
+          systemInstruction: {
+            parts: [
+              {
+                text: `Current reference time: ${referenceTimeISO} (Timezone: ${timezone}). When the user requests scheduling, study routines, or multi-event plans, use the create_schedule_proposal tool to propose concrete sessions with ISO-8601 UTC timestamps.`,
+              },
+            ],
+          },
           generationConfig: {
             temperature: 0.7,
             maxOutputTokens: 1024,
@@ -111,6 +182,14 @@ export class GeminiChatService {
             error: 'Gemini rate limit exceeded. Please try again shortly.',
           };
         }
+        if (response.status === 503) {
+          return {
+            success: false,
+            route: 'error',
+            statusCode: 503,
+            error: 'Gemini servers are experiencing high demand right now. Please try again in a moment.',
+          };
+        }
         return {
           success: false,
           route: 'error',
@@ -120,9 +199,40 @@ export class GeminiChatService {
       }
 
       const json = await response.json();
-      const generatedText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const parts = json?.candidates?.[0]?.content?.parts || [];
 
-      if (!generatedText || typeof generatedText !== 'string') {
+      let proposalPlan: ProposedSchedulePlan | undefined = undefined;
+      let textPart: string | undefined = undefined;
+
+      for (const part of parts) {
+        if (part?.functionCall && part.functionCall.name === 'create_schedule_proposal') {
+          const args = part.functionCall.args;
+          if (args && typeof args.title === 'string' && Array.isArray(args.sessions)) {
+            proposalPlan = args as ProposedSchedulePlan;
+          }
+        }
+        if (typeof part?.text === 'string') {
+          textPart = textPart ? `${textPart}\n${part.text}` : part.text;
+        }
+      }
+
+      // JSON markdown code block fallback parsing
+      if (!proposalPlan && textPart) {
+        const jsonMatch = textPart.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+        const potentialJson = jsonMatch ? jsonMatch[1] : textPart;
+        try {
+          const parsed = JSON.parse(potentialJson.trim());
+          if (parsed && typeof parsed.title === 'string' && Array.isArray(parsed.sessions)) {
+            proposalPlan = parsed as ProposedSchedulePlan;
+          }
+        } catch {
+          // Ignore JSON parse errors - text remains normal conversational text
+        }
+      }
+
+      const responseText = textPart?.trim() || proposalPlan?.explanation || '';
+
+      if (!responseText && !proposalPlan) {
         return {
           success: false,
           route: 'error',
@@ -133,7 +243,8 @@ export class GeminiChatService {
       return {
         success: true,
         route: 'gemini',
-        text: generatedText.trim(),
+        text: responseText,
+        proposalPlan,
         statusCode: 200,
         debugTransmittedPrompt: promptText,
       };

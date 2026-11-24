@@ -1,4 +1,5 @@
 import { GeminiChatService } from '../services/geminiClient';
+import { DEFAULT_GEMINI_TEST_MODEL } from '../services/connection';
 import { SecureCredentialStore, STORAGE_KEYS } from '../config/storage';
 import { privacyPolicyService } from '../services/privacyPolicy';
 
@@ -136,7 +137,7 @@ describe('GeminiChatService (Privacy-Gated Gemini Client)', () => {
 
       expect((globalThis as any).fetch).toHaveBeenCalledTimes(1);
       const [url, options] = ((globalThis as any).fetch as jest.Mock).mock.calls[0];
-      expect(url).toContain('gemini-1.5-flash:generateContent');
+      expect(url).toContain(`${DEFAULT_GEMINI_TEST_MODEL}:generateContent`);
       expect(options.headers['x-goog-api-key']).toBe('AIzaSySecretGeminiKey123');
       expect(options.body).toContain('prefers simple explanations');
     });
@@ -244,6 +245,175 @@ describe('GeminiChatService (Privacy-Gated Gemini Client)', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('malformed response structure');
+    });
+  });
+
+  describe('Function Calling & Schedule Proposals', () => {
+    it('parses functionCall for create_schedule_proposal into proposalPlan', async () => {
+      mockedPrivacyPolicy.enforcePrivacyPolicy.mockResolvedValueOnce({
+        allowed: true,
+        strictModeActive: false,
+        reason: 'Allowed',
+      });
+      mockedSecureStore.getItem.mockResolvedValueOnce({
+        success: true,
+        value: 'AIzaSySecretGeminiKey123',
+      });
+
+      const mockProposalArgs = {
+        title: 'Machine Learning Study Plan',
+        explanation: 'Structured 3-day deep dive into ML fundamentals.',
+        sessions: [
+          {
+            title: 'Linear Regression & Cost Functions',
+            scheduled_at: '2026-11-25T14:00:00.000Z',
+            duration_minutes: 60,
+          },
+          {
+            title: 'Gradient Descent Optimization',
+            scheduled_at: '2026-11-26T14:00:00.000Z',
+            duration_minutes: 45,
+          },
+        ],
+      };
+
+      const mockResponse = {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    functionCall: {
+                      name: 'create_schedule_proposal',
+                      args: mockProposalArgs,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+      ((globalThis as any).fetch as jest.Mock).mockResolvedValueOnce(mockResponse);
+
+      const result = await geminiService.generateResponse({
+        prompt: 'Plan a 2-day study schedule for ML',
+        isRouterEscalated: true,
+        referenceTimeISO: '2026-11-24T12:00:00.000Z',
+        timezone: 'America/New_York',
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.route).toBe('gemini');
+      expect(result.proposalPlan).toBeDefined();
+      expect(result.proposalPlan?.title).toBe('Machine Learning Study Plan');
+      expect(result.proposalPlan?.sessions).toHaveLength(2);
+      expect(result.proposalPlan?.sessions[0].scheduled_at).toBe('2026-11-25T14:00:00.000Z');
+      expect(result.text).toBe('Structured 3-day deep dive into ML fundamentals.');
+
+      // Verify request payload included tools and systemInstruction with reference time & timezone
+      const [, options] = ((globalThis as any).fetch as jest.Mock).mock.calls[0];
+      const parsedBody = JSON.parse(options.body);
+      expect(parsedBody.tools).toBeDefined();
+      expect(parsedBody.tools[0].functionDeclarations[0].name).toBe('create_schedule_proposal');
+      expect(parsedBody.systemInstruction?.parts[0]?.text).toContain('Current reference time: 2026-11-24T12:00:00.000Z');
+      expect(parsedBody.systemInstruction?.parts[0]?.text).toContain('Timezone: America/New_York');
+    });
+
+    it('returns proposalPlan: undefined when Gemini returns standard conversational text', async () => {
+      mockedPrivacyPolicy.enforcePrivacyPolicy.mockResolvedValueOnce({
+        allowed: true,
+        strictModeActive: false,
+        reason: 'Allowed',
+      });
+      mockedSecureStore.getItem.mockResolvedValueOnce({
+        success: true,
+        value: 'AIzaSySecretGeminiKey123',
+      });
+
+      const mockResponse = {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: 'Gravity is a fundamental interaction that causes mutual attraction between all things with mass or energy.' }],
+              },
+            },
+          ],
+        }),
+      };
+      ((globalThis as any).fetch as jest.Mock).mockResolvedValueOnce(mockResponse);
+
+      const result = await geminiService.generateResponse({
+        prompt: 'Explain gravity',
+        isRouterEscalated: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.route).toBe('gemini');
+      expect(result.proposalPlan).toBeUndefined();
+      expect(result.text).toContain('Gravity is a fundamental interaction');
+    });
+
+    it('safely parses proposalPlan from JSON markdown code block fallback', async () => {
+      mockedPrivacyPolicy.enforcePrivacyPolicy.mockResolvedValueOnce({
+        allowed: true,
+        strictModeActive: false,
+        reason: 'Allowed',
+      });
+      mockedSecureStore.getItem.mockResolvedValueOnce({
+        success: true,
+        value: 'AIzaSySecretGeminiKey123',
+      });
+
+      const fallbackText = `Here is your schedule:
+\`\`\`json
+{
+  "title": "Calculus Review",
+  "explanation": "Review session for midterm exam.",
+  "sessions": [
+    {
+      "title": "Derivatives Practice",
+      "scheduled_at": "2026-11-25T10:00:00.000Z",
+      "duration_minutes": 50
+    }
+  ]
+}
+\`\`\`
+Let me know if you would like any adjustments!`;
+
+      const mockResponse = {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: fallbackText }],
+              },
+            },
+          ],
+        }),
+      };
+      ((globalThis as any).fetch as jest.Mock).mockResolvedValueOnce(mockResponse);
+
+      const result = await geminiService.generateResponse({
+        prompt: 'Schedule calculus review tomorrow',
+        isRouterEscalated: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.route).toBe('gemini');
+      expect(result.proposalPlan).toBeDefined();
+      expect(result.proposalPlan?.title).toBe('Calculus Review');
+      expect(result.proposalPlan?.sessions).toHaveLength(1);
+      expect(result.proposalPlan?.sessions[0].title).toBe('Derivatives Practice');
+      expect(result.text).toBe(fallbackText);
     });
   });
 });
