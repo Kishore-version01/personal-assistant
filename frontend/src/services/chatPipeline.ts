@@ -213,6 +213,7 @@ export class ChatPipelineService {
       prompt: trimmed,
       memoryContext: memContext.formattedContext,
       isRouterEscalated: true,
+      referenceTimeISO: options?.referenceTime?.toISOString(),
     });
 
     if (geminiResult.success && (geminiResult.text || geminiResult.proposalPlan)) {
@@ -226,7 +227,7 @@ export class ChatPipelineService {
 
       let proposal: LocalProposal | undefined;
 
-      if (geminiResult.proposalPlan) {
+      if (geminiResult.proposalPlan && geminiResult.proposalPlan.sessions?.length > 0) {
         proposal = await this.proposalSvc.createScheduleProposal({
           conversationId: conversation.id,
           messageId: assistantMessage.id,
