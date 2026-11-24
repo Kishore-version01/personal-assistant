@@ -228,7 +228,7 @@ export function ProposalCard({
             ]}
           >
             {(proposal.delivery_method || 'cloud') === 'cloud'
-              ? '☁️ Cloud Delivery (Phase 4.6)'
+              ? '☁️ Cloud Delivery'
               : '📱 Local On-Device Delivery'}
           </Text>
         </View>
@@ -254,13 +254,50 @@ export function ProposalCard({
         </View>
       </View>
 
-      {/* Schedule Detail */}
-      {scheduledTimeStr && (
+      {/* Schedule Detail / Multi-Session Breakdown */}
+      {proposal.proposal_type === 'schedule' || actions.length > 1 ? (
+        <View style={styles.sessionsContainer}>
+          <View style={styles.sessionsHeaderRow}>
+            <Text style={styles.sessionsCountText}>
+              {`${actions.length} Scheduled Sessions`}
+            </Text>
+          </View>
+          <View style={styles.sessionsList}>
+            {actions.map((act, idx) => {
+              const actTime = act.scheduled_at
+                ? new Date(act.scheduled_at).toLocaleString()
+                : '';
+              return (
+                <View key={act.id || idx} style={styles.sessionItem}>
+                  <View style={styles.sessionIndexPill}>
+                    <Text style={styles.sessionIndexText}>{idx + 1}</Text>
+                  </View>
+                  <View style={styles.sessionInfo}>
+                    <View style={styles.sessionTitleRow}>
+                      <Text style={styles.sessionTitleText}>{act.title}</Text>
+                      {act.duration_mins ? (
+                        <View style={styles.durationBadge}>
+                          <Text style={styles.durationBadgeText}>
+                            {`${act.duration_mins} min`}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    {actTime ? (
+                      <Text style={styles.sessionTimeText}>{actTime}</Text>
+                    ) : null}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      ) : scheduledTimeStr ? (
         <View style={styles.scheduleDetailBox}>
           <Text style={styles.scheduleDetailLabel}>Scheduled Time:</Text>
           <Text style={styles.scheduleDetailValue}>{scheduledTimeStr}</Text>
         </View>
-      )}
+      ) : null}
 
       {/* Warnings & Diagnostics */}
       {warnings.length > 0 && (
@@ -353,7 +390,7 @@ export function ProposalCard({
                   editDeliveryMethod === 'cloud' && styles.toggleBtnTextActive,
                 ]}
               >
-                ☁️ Cloud (Phase 4.6)
+                ☁️ Cloud Delivery
               </Text>
             </TouchableOpacity>
           </View>
@@ -595,6 +632,86 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#1E293B',
+  },
+  sessionsContainer: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+    gap: 8,
+  },
+  sessionsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: '#EDF2F7',
+    paddingBottom: 6,
+  },
+  sessionsCountText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  sessionsList: {
+    gap: 6,
+  },
+  sessionItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    padding: 8,
+  },
+  sessionIndexPill: {
+    backgroundColor: '#EFF6FF',
+    borderRadius: 12,
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  sessionIndexText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#2563EB',
+  },
+  sessionInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  sessionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  sessionTitleText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#0F172A',
+    flex: 1,
+  },
+  durationBadge: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  durationBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  sessionTimeText: {
+    fontSize: 11,
+    color: '#64748B',
   },
   warningsBox: {
     backgroundColor: '#FEF2F2',
