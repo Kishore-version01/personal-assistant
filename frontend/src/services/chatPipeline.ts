@@ -215,18 +215,37 @@ export class ChatPipelineService {
       isRouterEscalated: true,
     });
 
-    if (geminiResult.success && geminiResult.text) {
+    if (geminiResult.success && (geminiResult.text || geminiResult.proposalPlan)) {
+      const content = geminiResult.proposalPlan?.explanation || geminiResult.text || '';
       const assistantMessage = await this.messageRepo.create({
         conversation_id: conversation.id,
         role: 'assistant',
-        content: geminiResult.text,
+        content,
         route: 'gemini',
       });
+
+      let proposal: LocalProposal | undefined;
+
+      if (geminiResult.proposalPlan) {
+        proposal = await this.proposalSvc.createScheduleProposal({
+          conversationId: conversation.id,
+          messageId: assistantMessage.id,
+          title: geminiResult.proposalPlan.title,
+          description: geminiResult.proposalPlan.title,
+          sessions: geminiResult.proposalPlan.sessions.map((s) => ({
+            title: s.title,
+            scheduledAt: s.scheduled_at,
+            durationMins: s.duration_minutes,
+          })),
+          referenceTime: options?.referenceTime,
+        });
+      }
 
       return {
         userMessage,
         assistantMessage,
         route: 'gemini',
+        proposal,
       };
     }
 

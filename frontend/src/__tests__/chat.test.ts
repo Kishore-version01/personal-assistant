@@ -35,6 +35,8 @@ import { DeterministicRouter } from '../services/deterministicRouter';
 import { PrivacyPolicyService } from '../services/privacyPolicy';
 import { LocalMemoryRetrievalService } from '../services/memoryRetrieval';
 import { GeminiChatService } from '../services/geminiClient';
+import { ProposalRepository } from '../db/repositories/proposalRepository';
+import { ProposalService } from '../services/proposalService';
 import { InMemorySQLiteDatabase } from '../db/inMemoryDatabase';
 import { runMigrations } from '../db/schema';
 
@@ -44,6 +46,8 @@ describe('Chat Interface & Pipeline (ChatPipelineService)', () => {
   let msgRepo: MessageRepository;
   let reminderRepo: ReminderRepository;
   let memoryRepo: MemoryRepository;
+  let proposalRepo: ProposalRepository;
+  let proposalService: ProposalService;
   let router: DeterministicRouter;
   let privacyService: PrivacyPolicyService;
   let memoryRetriever: LocalMemoryRetrievalService;
@@ -58,6 +62,8 @@ describe('Chat Interface & Pipeline (ChatPipelineService)', () => {
     msgRepo = new MessageRepository(async () => db);
     reminderRepo = new ReminderRepository(async () => db);
     memoryRepo = new MemoryRepository(async () => db);
+    proposalRepo = new ProposalRepository(async () => db);
+    proposalService = new ProposalService(proposalRepo);
 
     // Mock scheduler inside router
     const mockScheduler = {
@@ -81,7 +87,9 @@ describe('Chat Interface & Pipeline (ChatPipelineService)', () => {
       router,
       privacyService,
       memoryRetriever,
-      geminiService
+      geminiService,
+      proposalRepo,
+      proposalService
     );
   });
 
@@ -242,6 +250,70 @@ describe('Chat Interface & Pipeline (ChatPipelineService)', () => {
       const msgs = await chatPipeline.getMessages(conv.id);
       expect(msgs.length).toBe(2);
       expect(msgs[0].content).toBe('Explain blockchain distributed consensus mechanisms');
+    });
+
+    it('stages multi-session schedule proposal when Gemini returns a proposal plan for "Plan my exam sprint: Maths on Dec 1, Physics on Dec 3"', async () => {
+      const conv = await chatPipeline.createNewConversation();
+      jest.spyOn(privacyService, 'isStrictPrivacyModeEnabled').mockResolvedValue(false);
+
+      const mockPlan = {
+        title: 'Exam Sprint Study Plan',
+        explanation: 'Here is your structured exam sprint study plan for Maths and Physics.',
+        sessions: [
+          {
+            title: 'Maths Revision',
+            scheduled_at: '2026-12-01T09:00:00Z',
+            duration_minutes: 120,
+          },
+          {
+            title: 'Physics Revision',
+            scheduled_at: '2026-12-03T14:00:00Z',
+            duration_minutes: 90,
+          },
+        ],
+      };
+
+      const geminiSpy = jest.spyOn(geminiService, 'generateResponse').mockResolvedValueOnce({
+        success: true,
+        route: 'gemini',
+        text: 'Plan summary text',
+        proposalPlan: mockPlan,
+      });
+
+      const refDate = new Date('2026-11-24T10:00:00Z');
+      const result = await chatPipeline.processMessage(
+        conv.id,
+        'Plan my exam sprint: Maths on Dec 1, Physics on Dec 3',
+        { referenceTime: refDate }
+      );
+
+      // Verify messages created
+      expect(result.userMessage).toBeDefined();
+      expect(result.userMessage.content).toBe('Plan my exam sprint: Maths on Dec 1, Physics on Dec 3');
+      expect(result.assistantMessage).toBeDefined();
+      expect(result.assistantMessage.content).toBe(mockPlan.explanation);
+      expect(result.assistantMessage.id).toBeDefined();
+
+      // Verify proposal staging
+      expect(result.proposal).toBeDefined();
+      expect(result.proposal!.proposal_type).toBe('schedule');
+      expect(result.proposal!.status).toBe('pending_approval');
+      expect(result.proposal!.message_id).toBe(result.assistantMessage.id);
+      expect(result.proposal!.title).toBe('Exam Sprint Study Plan');
+
+      // Verify proposed actions in the proposal
+      const actions = JSON.parse(result.proposal!.proposed_actions);
+      expect(actions).toHaveLength(2);
+      expect(actions[0].title).toBe('Maths Revision');
+      expect(actions[0].duration_mins).toBe(120);
+      expect(actions[1].title).toBe('Physics Revision');
+      expect(actions[1].duration_mins).toBe(90);
+
+      // Verify proposal is stored in repo and linked
+      const storedProposals = await chatPipeline.getProposals(conv.id);
+      expect(storedProposals).toHaveLength(1);
+      expect(storedProposals[0].id).toBe(result.proposal!.id);
+      expect(storedProposals[0].message_id).toBe(result.assistantMessage.id);
     });
   });
 });
