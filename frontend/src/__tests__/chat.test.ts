@@ -315,5 +315,54 @@ describe('Chat Interface & Pipeline (ChatPipelineService)', () => {
       expect(storedProposals[0].id).toBe(result.proposal!.id);
       expect(storedProposals[0].message_id).toBe(result.assistantMessage.id);
     });
+
+    it('catches proposal staging error and continues gracefully with proposal: undefined', async () => {
+      const conv = await convRepo.create({ title: 'Proposal Staging Error Test' });
+      jest.spyOn(privacyService, 'isStrictPrivacyModeEnabled').mockResolvedValue(false);
+
+      const mockPlan = {
+        title: 'Crash Plan',
+        explanation: 'Here is your study plan explanation.',
+        sessions: [
+          {
+            title: 'Session 1',
+            scheduled_at: '2026-12-01T10:00:00Z',
+            duration_minutes: 60,
+          },
+        ],
+      };
+
+      jest.spyOn(geminiService, 'generateResponse').mockResolvedValueOnce({
+        success: true,
+        route: 'gemini',
+        text: 'Plan summary text',
+        proposalPlan: mockPlan,
+      });
+
+      // Force proposalSvc.createScheduleProposal to throw
+      jest.spyOn(proposalService, 'createScheduleProposal').mockRejectedValueOnce(
+        new Error('Database lock error during proposal staging')
+      );
+
+      const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const result = await chatPipeline.processMessage(
+        conv.id,
+        'Plan my study sprint',
+        { referenceTime: new Date('2026-11-24T10:00:00Z') }
+      );
+
+      expect(result.userMessage).toBeDefined();
+      expect(result.assistantMessage).toBeDefined();
+      expect(result.assistantMessage.content).toBe(mockPlan.explanation);
+      expect(result.route).toBe('gemini');
+      expect(result.proposal).toBeUndefined();
+      expect(consoleWarnSpy).toHaveBeenCalledWith(
+        '[ChatPipelineService] Failed to stage schedule proposal:',
+        expect.any(Error)
+      );
+
+      consoleWarnSpy.mockRestore();
+    });
   });
 });

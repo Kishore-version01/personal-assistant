@@ -415,5 +415,113 @@ Let me know if you would like any adjustments!`;
       expect(result.proposalPlan?.sessions[0].title).toBe('Derivatives Practice');
       expect(result.text).toBe(fallbackText);
     });
+
+    it('filters out malformed session items in proposalPlan', async () => {
+      mockedPrivacyPolicy.enforcePrivacyPolicy.mockResolvedValueOnce({
+        allowed: true,
+        strictModeActive: false,
+        reason: 'Allowed',
+      });
+      mockedSecureStore.getItem.mockResolvedValueOnce({
+        success: true,
+        value: 'AIzaSySecretGeminiKey123',
+      });
+
+      const mockResponse = {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    functionCall: {
+                      name: 'create_schedule_proposal',
+                      args: {
+                        title: 'Mixed Validity Plan',
+                        explanation: 'Some items valid, some invalid',
+                        sessions: [
+                          { title: 'Valid 1', scheduled_at: '2026-11-25T14:00:00.000Z', duration_minutes: 45 },
+                          { title: '', scheduled_at: '2026-11-25T15:00:00.000Z', duration_minutes: 45 },
+                          { title: 'Invalid date', scheduled_at: 'not-a-date', duration_minutes: 45 },
+                          { title: 'Zero duration', scheduled_at: '2026-11-25T16:00:00.000Z', duration_minutes: 0 },
+                          { title: 'Negative duration', scheduled_at: '2026-11-25T17:00:00.000Z', duration_minutes: -10 },
+                          { title: 'Valid 2', scheduled_at: '2026-11-25T18:00:00.000Z', duration_minutes: 60 },
+                        ],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+      ((globalThis as any).fetch as jest.Mock).mockResolvedValueOnce(mockResponse);
+
+      const result = await geminiService.generateResponse({
+        prompt: 'Plan some sessions',
+        isRouterEscalated: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.proposalPlan).toBeDefined();
+      expect(result.proposalPlan?.sessions).toHaveLength(2);
+      expect(result.proposalPlan?.sessions[0].title).toBe('Valid 1');
+      expect(result.proposalPlan?.sessions[1].title).toBe('Valid 2');
+    });
+
+    it('rejects proposalPlan if no valid sessions remain', async () => {
+      mockedPrivacyPolicy.enforcePrivacyPolicy.mockResolvedValueOnce({
+        allowed: true,
+        strictModeActive: false,
+        reason: 'Allowed',
+      });
+      mockedSecureStore.getItem.mockResolvedValueOnce({
+        success: true,
+        value: 'AIzaSySecretGeminiKey123',
+      });
+
+      const mockResponse = {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: 'I proposed some invalid sessions.' },
+                  {
+                    functionCall: {
+                      name: 'create_schedule_proposal',
+                      args: {
+                        title: 'All Invalid Plan',
+                        explanation: 'All sessions are bad',
+                        sessions: [
+                          { title: '  ', scheduled_at: '2026-11-25T14:00:00.000Z', duration_minutes: 45 },
+                          { title: 'Bad Date', scheduled_at: 'invalid-iso-date', duration_minutes: 45 },
+                          { title: 'Bad Duration', scheduled_at: '2026-11-25T14:00:00.000Z', duration_minutes: 0 },
+                        ],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+      ((globalThis as any).fetch as jest.Mock).mockResolvedValueOnce(mockResponse);
+
+      const result = await geminiService.generateResponse({
+        prompt: 'Plan invalid sessions',
+        isRouterEscalated: true,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.proposalPlan).toBeUndefined();
+      expect(result.text).toContain('I proposed some invalid sessions.');
+    });
   });
 });

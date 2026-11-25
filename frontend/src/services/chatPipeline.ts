@@ -228,18 +228,22 @@ export class ChatPipelineService {
       let proposal: LocalProposal | undefined;
 
       if (geminiResult.proposalPlan && geminiResult.proposalPlan.sessions?.length > 0) {
-        proposal = await this.proposalSvc.createScheduleProposal({
-          conversationId: conversation.id,
-          messageId: assistantMessage.id,
-          title: geminiResult.proposalPlan.title,
-          description: geminiResult.proposalPlan.title,
-          sessions: geminiResult.proposalPlan.sessions.map((s) => ({
-            title: s.title,
-            scheduledAt: s.scheduled_at,
-            durationMins: s.duration_minutes,
-          })),
-          referenceTime: options?.referenceTime,
-        });
+        try {
+          proposal = await this.proposalSvc.createScheduleProposal({
+            conversationId: conversation.id,
+            messageId: assistantMessage.id,
+            title: geminiResult.proposalPlan.title,
+            description: geminiResult.proposalPlan.title,
+            sessions: geminiResult.proposalPlan.sessions.map((s) => ({
+              title: s.title,
+              scheduledAt: s.scheduled_at,
+              durationMins: s.duration_minutes,
+            })),
+            referenceTime: options?.referenceTime,
+          });
+        } catch (err) {
+          console.warn('[ChatPipelineService] Failed to stage schedule proposal:', err);
+        }
       }
 
       return {

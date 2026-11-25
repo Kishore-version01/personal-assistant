@@ -78,6 +78,36 @@ export const CREATE_SCHEDULE_PROPOSAL_TOOL = {
   ],
 };
 
+export function validateAndFilterProposalPlan(raw: any): ProposedSchedulePlan | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  if (typeof raw.title !== 'string') return undefined;
+  if (!Array.isArray(raw.sessions)) return undefined;
+
+  const validSessions: ProposedSessionItem[] = raw.sessions.filter((item: any) => {
+    return (
+      item &&
+      typeof item === 'object' &&
+      typeof item.title === 'string' &&
+      item.title.trim().length > 0 &&
+      typeof item.scheduled_at === 'string' &&
+      !isNaN(new Date(item.scheduled_at).getTime()) &&
+      typeof item.duration_minutes === 'number' &&
+      item.duration_minutes > 0
+    );
+  });
+
+  if (validSessions.length === 0) {
+    return undefined;
+  }
+
+  return {
+    ...raw,
+    title: raw.title,
+    explanation: typeof raw.explanation === 'string' ? raw.explanation : (raw.explanation ?? ''),
+    sessions: validSessions,
+  };
+}
+
 /**
  * Direct, privacy-enforced Google Gemini REST inference client.
  *
@@ -206,10 +236,7 @@ export class GeminiChatService {
 
       for (const part of parts) {
         if (part?.functionCall && part.functionCall.name === 'create_schedule_proposal') {
-          const args = part.functionCall.args;
-          if (args && typeof args.title === 'string' && Array.isArray(args.sessions)) {
-            proposalPlan = args as ProposedSchedulePlan;
-          }
+          proposalPlan = validateAndFilterProposalPlan(part.functionCall.args);
         }
         if (typeof part?.text === 'string') {
           textPart = textPart ? `${textPart}\n${part.text}` : part.text;
@@ -222,9 +249,7 @@ export class GeminiChatService {
         const potentialJson = jsonMatch ? jsonMatch[1] : textPart;
         try {
           const parsed = JSON.parse(potentialJson.trim());
-          if (parsed && typeof parsed.title === 'string' && Array.isArray(parsed.sessions)) {
-            proposalPlan = parsed as ProposedSchedulePlan;
-          }
+          proposalPlan = validateAndFilterProposalPlan(parsed);
         } catch {
           // Ignore JSON parse errors - text remains normal conversational text
         }
