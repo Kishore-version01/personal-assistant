@@ -111,7 +111,7 @@ class AgentRuntime:
         messages = [{"role": "user", "content": user_input}]
         tools = self.tool_registry.get_definitions_for_llm()
 
-        logger.info(f"Processing via LLM: '{user_input}'")
+        logger.info("Processing request via LLM (length=%d)", len(user_input))
         llm_response = await self.llm_provider.generate_tool_call(
             messages=messages,
             tools=tools,
@@ -120,7 +120,7 @@ class AgentRuntime:
 
         # Case 1: LLM proposed a structured tool call
         if isinstance(llm_response, ToolCallRequest):
-            logger.info(f"LLM proposed tool '{llm_response.tool}' with arguments: {llm_response.arguments}")
+            logger.info("LLM proposed tool '%s'", llm_response.tool)
             tool_result: ToolResult = await self.tool_registry.execute_tool(
                 tool_name=llm_response.tool,
                 raw_arguments=llm_response.arguments,

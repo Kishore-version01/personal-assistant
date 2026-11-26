@@ -371,4 +371,54 @@ END;
 $$;
 
 
+-- 10. Devices Table (Phase 1 / Phase 4.6 Device Identification & Push Tokens)
+CREATE TABLE IF NOT EXISTS devices (
+    device_id TEXT PRIMARY KEY,
+    push_token TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'unknown',
+    device_name TEXT,
+    public_key TEXT,
+    registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_devices_platform
+ON devices (platform);
+
+-- 11. Ephemeral Pairing Sessions Table (Signal / WhatsApp Web Device Pairing)
+CREATE TABLE IF NOT EXISTS pairing_sessions (
+    pairing_token TEXT PRIMARY KEY,
+    pairing_code TEXT NOT NULL,
+    secondary_device_id TEXT NOT NULL,
+    secondary_device_name TEXT,
+    platform TEXT NOT NULL DEFAULT 'web',
+    public_key TEXT,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'expired', 'rejected')),
+    primary_device_id TEXT,
+    signature TEXT,
+    sync_payload TEXT,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_pairing_code ON pairing_sessions (pairing_code);
+CREATE INDEX IF NOT EXISTS idx_pairing_status ON pairing_sessions (status);
+
+-- 12. Linked Devices Table (Primary <-> Secondary Device Relationships)
+CREATE TABLE IF NOT EXISTS linked_devices (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    primary_device_id TEXT NOT NULL,
+    secondary_device_id TEXT NOT NULL,
+    secondary_device_name TEXT,
+    platform TEXT NOT NULL DEFAULT 'web',
+    public_key TEXT,
+    linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (primary_device_id, secondary_device_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_linked_primary ON linked_devices (primary_device_id);
+
+
 

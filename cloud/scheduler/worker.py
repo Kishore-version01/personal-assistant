@@ -38,7 +38,7 @@ class ReminderSchedulerWorker:
                 logger.info(f"Found {len(due_reminders)} due reminder(s) to process.")
 
             for reminder in due_reminders:
-                logger.info(f"Triggering due reminder: '{reminder.title}' (ID: {reminder.id})")
+                logger.info("Triggering due reminder: id=%s", reminder.id)
                 delivered = await self.dispatcher.dispatch(reminder)
                 if delivered:
                     await self.repository.update(
@@ -49,7 +49,7 @@ class ReminderSchedulerWorker:
                 else:
                     logger.warning(f"Notification dispatch failed for reminder {reminder.id}.")
         except Exception as e:
-            logger.error(f"Error checking due reminders: {e}", exc_info=True)
+            logger.error("Error checking due reminders: exception_type=%s", type(e).__name__)
 
     def start(self):
         """Start the scheduler worker."""

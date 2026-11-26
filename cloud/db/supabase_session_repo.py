@@ -16,8 +16,8 @@ from cloud.db.base import (
     StaleClaimError,
     compute_plan_fingerprint,
 )
-from local.agent.reasoning.staging import ActionPlan
-from shared.schemas.commit import ClaimedSession, CommitResult
+from cloud.db.in_memory_session_repo import InMemorySessionRepository
+from shared.schemas.commit import ActionPlan, ClaimedSession, CommitResult
 
 
 
@@ -30,6 +30,7 @@ class SupabaseSessionRepository(SessionRepository):
         supabase_url: str | None = None,
         supabase_key: str | None = None,
     ) -> None:
+        self._fallback_pairing = InMemorySessionRepository()
         if client is not None:
             self.client = client
             return
@@ -379,5 +380,281 @@ class SupabaseSessionRepository(SessionRepository):
 
         data = getattr(response, "data", None)
         return bool(data)
+
+    def upsert_device(
+        self,
+        device_id: str,
+        push_token: str,
+        platform: str = "unknown",
+        device_name: str | None = None,
+        public_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Upsert a device registration record with updated push token and metadata."""
+        if not device_id or not isinstance(device_id, str) or not device_id.strip():
+            raise RepositoryError("device_id must be a non-empty string.")
+        if not push_token or not isinstance(push_token, str) or not push_token.strip():
+            raise RepositoryError("push_token must be a non-empty string.")
+
+        clean_device_id = device_id.strip()
+        clean_push_token = push_token.strip()
+        clean_platform = (platform or "unknown").strip().lower()
+        clean_device_name = device_name.strip() if isinstance(device_name, str) and device_name.strip() else None
+        clean_public_key = public_key.strip() if isinstance(public_key, str) and public_key.strip() else None
+
+        now_utc = datetime.now(timezone.utc)
+        payload = {
+            "device_id": clean_device_id,
+            "push_token": clean_push_token,
+            "platform": clean_platform,
+            "device_name": clean_device_name,
+            "public_key": clean_public_key,
+            "updated_at": now_utc.isoformat(),
+        }
+
+        try:
+            response = (
+                self.client.table("devices")
+                .upsert(payload, on_conflict="device_id")
+                .execute()
+            )
+        except Exception as e:
+            raise RepositoryError(
+                f"Supabase upsert_device failed: {self._sanitize_error(e)}"
+            ) from e
+
+        data = getattr(response, "data", None)
+        if isinstance(data, list) and data:
+            row = data[0]
+            reg_at = row.get("registered_at")
+            if isinstance(reg_at, str):
+                try:
+                    reg_at = datetime.fromisoformat(reg_at)
+                    if reg_at.tzinfo is None:
+                        reg_at = reg_at.replace(tzinfo=timezone.utc)
+                except Exception:
+                    reg_at = now_utc
+            elif not isinstance(reg_at, datetime):
+                reg_at = now_utc
+
+            return {
+                "status": "registered",
+                "device_id": row.get("device_id", clean_device_id),
+                "push_token": row.get("push_token", clean_push_token),
+                "platform": row.get("platform", clean_platform),
+                "device_name": row.get("device_name", clean_device_name),
+                "public_key": row.get("public_key", clean_public_key),
+                "registered_at": reg_at,
+            }
+
+        return {
+            "status": "registered",
+            "device_id": clean_device_id,
+            "push_token": clean_push_token,
+            "platform": clean_platform,
+            "device_name": clean_device_name,
+            "public_key": clean_public_key,
+            "registered_at": now_utc,
+        }
+
+    def get_device(self, device_id: str) -> dict[str, Any] | None:
+        """Retrieve a device record by device_id if present."""
+        if not device_id or not isinstance(device_id, str) or not device_id.strip():
+            raise RepositoryError("device_id must be a non-empty string.")
+
+        try:
+            response = (
+                self.client.table("devices")
+                .select("*")
+                .eq("device_id", device_id.strip())
+                .execute()
+            )
+        except Exception as e:
+            raise RepositoryError(
+                f"Supabase query for device_id failed: {self._sanitize_error(e)}"
+            ) from e
+
+        data = getattr(response, "data", None)
+        if not data or not isinstance(data, list):
+            return None
+
+        return data[0]
+
+    def create_pairing_session(
+        self,
+        pairing_token: str,
+        pairing_code: str,
+        secondary_device_id: str,
+        secondary_device_name: str | None,
+        platform: str,
+        public_key: str | None,
+        expires_at: datetime,
+    ) -> dict[str, Any]:
+        """Create an ephemeral device pairing session for Signal-style QR / Code login."""
+        payload = {
+            "pairing_token": pairing_token.strip(),
+            "pairing_code": pairing_code.strip().upper(),
+            "secondary_device_id": secondary_device_id.strip(),
+            "secondary_device_name": secondary_device_name.strip() if secondary_device_name else None,
+            "platform": platform.strip().lower(),
+            "public_key": public_key.strip() if public_key else None,
+            "status": "pending",
+            "expires_at": expires_at.isoformat(),
+        }
+        try:
+            response = self.client.table("pairing_sessions").insert(payload).execute()
+            data = getattr(response, "data", None)
+            if data and isinstance(data, list) and len(data) > 0:
+                return data[0]
+        except Exception:
+            # Fall back to in-memory store if pairing_sessions table is not yet migrated in Supabase
+            pass
+
+        return self._fallback_pairing.create_pairing_session(
+            pairing_token=pairing_token,
+            pairing_code=pairing_code,
+            secondary_device_id=secondary_device_id,
+            secondary_device_name=secondary_device_name,
+            platform=platform,
+            public_key=public_key,
+            expires_at=expires_at,
+        )
+
+    def get_pairing_session(self, pairing_token: str) -> dict[str, Any] | None:
+        """Retrieve an ephemeral pairing session by its secret pairing_token."""
+        try:
+            response = (
+                self.client.table("pairing_sessions")
+                .select("*")
+                .eq("pairing_token", pairing_token.strip())
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            if data and isinstance(data, list) and len(data) > 0:
+                record = data[0]
+                now_utc = datetime.now(timezone.utc)
+                exp = record.get("expires_at")
+                if isinstance(exp, str):
+                    try:
+                        exp_dt = datetime.fromisoformat(exp.replace("Z", "+00:00"))
+                        if record.get("status") == "pending" and now_utc > exp_dt:
+                            record["status"] = "expired"
+                    except Exception:
+                        pass
+                return record
+        except Exception:
+            pass
+
+        return self._fallback_pairing.get_pairing_session(pairing_token)
+
+    def get_pairing_session_by_code(self, pairing_code: str) -> dict[str, Any] | None:
+        """Retrieve an active pairing session by its human-readable code (e.g. PA-XXXX)."""
+        clean_code = pairing_code.strip().upper()
+        try:
+            response = (
+                self.client.table("pairing_sessions")
+                .select("*")
+                .eq("pairing_code", clean_code)
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            if data and isinstance(data, list) and len(data) > 0:
+                record = data[0]
+                now_utc = datetime.now(timezone.utc)
+                exp = record.get("expires_at")
+                if isinstance(exp, str):
+                    try:
+                        exp_dt = datetime.fromisoformat(exp.replace("Z", "+00:00"))
+                        if record.get("status") == "pending" and now_utc > exp_dt:
+                            record["status"] = "expired"
+                    except Exception:
+                        pass
+                return record
+        except Exception:
+            pass
+
+        return self._fallback_pairing.get_pairing_session_by_code(pairing_code)
+
+    def approve_pairing_session(
+        self,
+        pairing_token: str,
+        primary_device_id: str,
+        signature: str,
+        sync_payload: str,
+    ) -> dict[str, Any] | None:
+        """Approve a pairing session with the primary device's cryptographic signature and sync payload."""
+        update_data = {
+            "status": "approved",
+            "primary_device_id": primary_device_id.strip(),
+            "signature": signature.strip(),
+            "sync_payload": sync_payload.strip(),
+        }
+        try:
+            response = (
+                self.client.table("pairing_sessions")
+                .update(update_data)
+                .eq("pairing_token", pairing_token.strip())
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            if data and isinstance(data, list) and len(data) > 0:
+                record = data[0]
+                # Also record into linked_devices
+                try:
+                    linked_payload = {
+                        "primary_device_id": primary_device_id.strip(),
+                        "secondary_device_id": record.get("secondary_device_id"),
+                        "secondary_device_name": record.get("secondary_device_name"),
+                        "platform": record.get("platform", "web"),
+                        "public_key": record.get("public_key"),
+                    }
+                    self.client.table("linked_devices").upsert(linked_payload).execute()
+                except Exception:
+                    pass
+                return record
+        except Exception:
+            pass
+
+        return self._fallback_pairing.approve_pairing_session(
+            pairing_token=pairing_token,
+            primary_device_id=primary_device_id,
+            signature=signature,
+            sync_payload=sync_payload,
+        )
+
+    def list_linked_devices(self, primary_device_id: str) -> list[dict[str, Any]]:
+        """List all active companion devices linked to this primary controller device."""
+        try:
+            response = (
+                self.client.table("linked_devices")
+                .select("*")
+                .eq("primary_device_id", primary_device_id.strip())
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            if data and isinstance(data, list):
+                return data
+        except Exception:
+            pass
+
+        return self._fallback_pairing.list_linked_devices(primary_device_id)
+
+    def revoke_linked_device(self, primary_device_id: str, secondary_device_id: str) -> bool:
+        """Revoke a linked companion device so it can no longer act as a secondary controller."""
+        try:
+            response = (
+                self.client.table("linked_devices")
+                .delete()
+                .eq("primary_device_id", primary_device_id.strip())
+                .eq("secondary_device_id", secondary_device_id.strip())
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            if data and isinstance(data, list):
+                return len(data) > 0
+        except Exception:
+            pass
+
+        return self._fallback_pairing.revoke_linked_device(primary_device_id, secondary_device_id)
+
 
 

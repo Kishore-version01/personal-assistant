@@ -132,7 +132,7 @@ class OllamaProvider(LLMProvider):
             if isinstance(parsed, dict) and "tool" in parsed and "arguments" in parsed:
                 return ToolCallRequest(tool=parsed["tool"], arguments=parsed["arguments"])
         except Exception:
-            logger.debug(f"LLM output could not be parsed as ToolCallRequest JSON: {content}")
+            logger.debug("LLM output could not be parsed as ToolCallRequest JSON (length=%d)", len(content))
 
         return content
 
@@ -143,7 +143,7 @@ class GeminiProvider(LLMProvider):
     Provides millisecond latency and zero local RAM/GPU consumption.
     """
 
-    def __init__(self, api_key: str, model_name: str = "gemini-1.5-flash"):
+    def __init__(self, api_key: str, model_name: str = "gemini-3.8-flash"):
         if not api_key:
             raise ValueError(
                 "GEMINI_API_KEY is not configured. Please set GEMINI_API_KEY in your .env "
@@ -174,7 +174,11 @@ class GeminiProvider(LLMProvider):
         return s.strip()
 
     async def generate(self, messages: list[dict[str, str]], system_prompt: str | None = None) -> str:
-        url = f"{self.base_url}/{self.model_name}:generateContent?key={self.api_key}"
+        url = f"{self.base_url}/{self.model_name}:generateContent"
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self.api_key,
+        }
         payload: dict[str, Any] = {
             "contents": self._convert_messages(messages),
             "generationConfig": {"temperature": 0.3},
@@ -183,7 +187,7 @@ class GeminiProvider(LLMProvider):
             payload["system_instruction"] = {"parts": [{"text": system_prompt}]}
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(url, json=payload)
+            response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             data = response.json()
 
@@ -198,7 +202,11 @@ class GeminiProvider(LLMProvider):
         tools: list[dict[str, Any]],
         system_prompt: str | None = None,
     ) -> ToolCallRequest | str:
-        url = f"{self.base_url}/{self.model_name}:generateContent?key={self.api_key}"
+        url = f"{self.base_url}/{self.model_name}:generateContent"
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self.api_key,
+        }
 
         tool_instructions = (
             "You are a helpful personal AI assistant.\n"
@@ -222,7 +230,7 @@ class GeminiProvider(LLMProvider):
         }
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(url, json=payload)
+            response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             data = response.json()
 
@@ -238,6 +246,6 @@ class GeminiProvider(LLMProvider):
             if isinstance(parsed, dict) and "tool" in parsed and "arguments" in parsed:
                 return ToolCallRequest(tool=parsed["tool"], arguments=parsed["arguments"])
         except Exception:
-            logger.debug(f"Gemini output could not be parsed as ToolCallRequest JSON: {raw_content}")
+            logger.debug("Gemini output could not be parsed as ToolCallRequest JSON (length=%d)", len(raw_content))
 
         return raw_content

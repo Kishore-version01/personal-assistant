@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException, Query, status
 
 from cloud.api.routes.planning import router as planning_router
 from cloud.api.routes.devices import router as devices_router
+from cloud.api.routes.pairing import router as pairing_router
 from cloud.services.repository import get_reminder_repository
 from cloud.scheduler.worker import get_scheduler_worker, get_session_scheduler_worker
 from cloud.config.settings import cloud_settings
@@ -65,6 +66,7 @@ app = FastAPI(
 # Register routers
 app.include_router(planning_router)
 app.include_router(devices_router)
+app.include_router(pairing_router)
 
 
 
@@ -89,13 +91,13 @@ async def create_reminder(payload: ReminderCreate):
     repo = get_reminder_repository()
     try:
         created = await repo.create(payload)
-        logger.info(f"Reminder created: id={created.id}, title='{created.title}', at={created.scheduled_at}")
+        logger.info("Reminder created: id=%s", created.id)
         return created
     except Exception as e:
-        logger.error(f"Error creating reminder: {e}", exc_info=True)
+        logger.error("Error creating reminder: exception_type=%s", type(e).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to persist reminder: {str(e)}",
+            detail="Failed to persist reminder.",
         )
 
 

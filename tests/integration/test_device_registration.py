@@ -21,6 +21,7 @@ from cloud.api.app import app
 from cloud.api.dependencies import get_session_repository, verify_api_key
 from cloud.db.base import RepositoryError
 from cloud.db.in_memory_session_repo import InMemorySessionRepository
+from cloud.db.supabase_session_repo import SupabaseSessionRepository
 
 
 TEST_CLOUD_API_KEY = "test-cloud-api-key-phase4-task2-secret"
@@ -46,13 +47,20 @@ def make_valid_device_payload(
     device_id: str = "device-uuid-12345",
     push_token: str = "ExponentPushToken[test_token_abc123]",
     platform: str = "ios",
+    device_name: str | None = None,
+    public_key: str | None = None,
 ) -> dict:
     """Helper to build a valid device registration request dictionary."""
-    return {
+    payload = {
         "device_id": device_id,
         "push_token": push_token,
         "platform": platform,
     }
+    if device_name is not None:
+        payload["device_name"] = device_name
+    if public_key is not None:
+        payload["public_key"] = public_key
+    return payload
 
 
 # =============================================================================
@@ -155,6 +163,76 @@ async def test_register_device_default_platform_when_omitted(client: httpx.Async
     stored = repo.get_device("generic-device-99")
     assert stored is not None
     assert stored["platform"] == "unknown"
+    assert stored.get("device_name") is None
+    assert stored.get("public_key") is None
+
+
+@pytest.mark.asyncio
+async def test_register_device_with_device_name_and_public_key(client: httpx.AsyncClient, repo: InMemorySessionRepository):
+    """Device registration accepts optional device_name and public_key, returning and storing them."""
+    payload = make_valid_device_payload(
+        device_id="iphone-16-pro-max",
+        push_token="ExponentPushToken[ios_token_999]",
+        platform="ios",
+        device_name="Alice's iPhone",
+        public_key="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7p+q3w==",
+    )
+    headers = {"Authorization": f"Bearer {TEST_CLOUD_API_KEY}"}
+
+    response = await client.post("/api/v1/devices/register", json=payload, headers=headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "registered"
+    assert data["device_id"] == "iphone-16-pro-max"
+    assert data["device_name"] == "Alice's iPhone"
+    assert data["public_key"] == "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7p+q3w=="
+    assert "registered_at" in data
+
+    # Verify stored in repository
+    record = repo.get_device("iphone-16-pro-max")
+    assert record is not None
+    assert record["device_id"] == "iphone-16-pro-max"
+    assert record["device_name"] == "Alice's iPhone"
+    assert record["public_key"] == "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7p+q3w=="
+
+
+@pytest.mark.asyncio
+async def test_register_device_updates_device_name_and_public_key(client: httpx.AsyncClient, repo: InMemorySessionRepository):
+    """Subsequent registrations for the same device update device_name and public_key."""
+    headers = {"Authorization": f"Bearer {TEST_CLOUD_API_KEY}"}
+    device_id = "updating-meta-device"
+
+    # Step 1: Initial registration
+    payload1 = make_valid_device_payload(
+        device_id=device_id,
+        push_token="ExponentPushToken[tok1]",
+        device_name="Initial Name",
+        public_key="InitialKey123",
+    )
+    res1 = await client.post("/api/v1/devices/register", json=payload1, headers=headers)
+    assert res1.status_code == 200
+    assert res1.json()["device_name"] == "Initial Name"
+    assert res1.json()["public_key"] == "InitialKey123"
+
+    # Step 2: Update with new name and new key
+    payload2 = make_valid_device_payload(
+        device_id=device_id,
+        push_token="ExponentPushToken[tok2]",
+        device_name="Updated Name",
+        public_key="UpdatedKey456",
+    )
+    res2 = await client.post("/api/v1/devices/register", json=payload2, headers=headers)
+    assert res2.status_code == 200
+    assert res2.json()["device_name"] == "Updated Name"
+    assert res2.json()["public_key"] == "UpdatedKey456"
+
+    # Step 3: Verify state in repository
+    stored = repo.get_device(device_id)
+    assert stored is not None
+    assert stored["push_token"] == "ExponentPushToken[tok2]"
+    assert stored["device_name"] == "Updated Name"
+    assert stored["public_key"] == "UpdatedKey456"
 
 
 # =============================================================================
@@ -385,6 +463,48 @@ async def test_invalid_platform_rejected_422(client: httpx.AsyncClient, invalid_
 
 
 @pytest.mark.asyncio
+async def test_device_name_length_validation_422(client: httpx.AsyncClient):
+    """Device names exceeding 255 characters are rejected with 422."""
+    payload = make_valid_device_payload(device_name="x" * 256)
+    headers = {"Authorization": f"Bearer {TEST_CLOUD_API_KEY}"}
+
+    res = await client.post("/api/v1/devices/register", json=payload, headers=headers)
+    assert res.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_public_key_length_validation_422(client: httpx.AsyncClient):
+    """Public keys exceeding 512 characters are rejected with 422."""
+    payload = make_valid_device_payload(public_key="k" * 513)
+    headers = {"Authorization": f"Bearer {TEST_CLOUD_API_KEY}"}
+
+    res = await client.post("/api/v1/devices/register", json=payload, headers=headers)
+    assert res.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_device_name_and_public_key_whitespace_sanitization(client: httpx.AsyncClient, repo: InMemorySessionRepository):
+    """Whitespace-only device_name and public_key are sanitized to None."""
+    payload = make_valid_device_payload(
+        device_id="whitespace-dev",
+        device_name="   ",
+        public_key="   ",
+    )
+    headers = {"Authorization": f"Bearer {TEST_CLOUD_API_KEY}"}
+
+    res = await client.post("/api/v1/devices/register", json=payload, headers=headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["device_name"] is None
+    assert data["public_key"] is None
+
+    stored = repo.get_device("whitespace-dev")
+    assert stored is not None
+    assert stored.get("device_name") is None
+    assert stored.get("public_key") is None
+
+
+@pytest.mark.asyncio
 async def test_extra_fields_forbidden_422(client: httpx.AsyncClient):
     """Extra unexpected fields in payload are rejected with 422 (extra='forbid')."""
     payload = make_valid_device_payload()
@@ -470,17 +590,43 @@ def test_in_memory_session_repo_device_unit():
     """Direct unit tests for InMemorySessionRepository device operations."""
     repo = InMemorySessionRepository()
 
-    # Valid upsert
-    res = repo.upsert_device("dev-unit-1", "ExponentPushToken[tok1]", "ios")
+    # Valid upsert with device_name and public_key
+    res = repo.upsert_device(
+        "dev-unit-1",
+        "ExponentPushToken[tok1]",
+        "ios",
+        device_name="My iPhone",
+        public_key="PubKey123",
+    )
     assert res["status"] == "registered"
     assert res["device_id"] == "dev-unit-1"
     assert res["push_token"] == "ExponentPushToken[tok1]"
     assert res["platform"] == "ios"
+    assert res["device_name"] == "My iPhone"
+    assert res["public_key"] == "PubKey123"
 
     # Get device
     stored = repo.get_device("dev-unit-1")
     assert stored is not None
     assert stored["push_token"] == "ExponentPushToken[tok1]"
+    assert stored["device_name"] == "My iPhone"
+    assert stored["public_key"] == "PubKey123"
+
+    # Update device_name and public_key
+    res2 = repo.upsert_device(
+        "dev-unit-1",
+        "ExponentPushToken[tok2]",
+        "ios",
+        device_name="Renamed iPhone",
+        public_key="PubKey456",
+    )
+    assert res2["push_token"] == "ExponentPushToken[tok2]"
+    assert res2["device_name"] == "Renamed iPhone"
+    assert res2["public_key"] == "PubKey456"
+
+    stored2 = repo.get_device("dev-unit-1")
+    assert stored2["device_name"] == "Renamed iPhone"
+    assert stored2["public_key"] == "PubKey456"
 
     # Non-existent device returns None
     assert repo.get_device("does-not-exist") is None
@@ -520,3 +666,87 @@ def test_in_memory_repo_thread_safety_concurrency():
         dev = repo.get_device(f"worker-device-{w}")
         assert dev is not None
         assert f"ExponentPushToken[token_{w}_" in dev["push_token"]
+
+
+def test_supabase_session_repo_device_upsert_and_get():
+    """Unit tests for SupabaseSessionRepository upsert_device and get_device."""
+    mock_client = MagicMock()
+    repo = SupabaseSessionRepository(client=mock_client)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    mock_upsert_response = MagicMock()
+    mock_upsert_response.data = [{
+        "device_id": "supa-dev-1",
+        "push_token": "ExponentPushToken[supa_tok]",
+        "platform": "android",
+        "device_name": "Pixel 9",
+        "public_key": "SupaPubKeyABC",
+        "registered_at": now_iso,
+        "updated_at": now_iso,
+    }]
+
+    mock_table = MagicMock()
+    mock_client.table.return_value = mock_table
+    mock_table.upsert.return_value.execute.return_value = mock_upsert_response
+
+    # Test upsert_device
+    result = repo.upsert_device(
+        device_id="supa-dev-1",
+        push_token="ExponentPushToken[supa_tok]",
+        platform="android",
+        device_name="Pixel 9",
+        public_key="SupaPubKeyABC",
+    )
+    assert result["status"] == "registered"
+    assert result["device_id"] == "supa-dev-1"
+    assert result["device_name"] == "Pixel 9"
+    assert result["public_key"] == "SupaPubKeyABC"
+    mock_table.upsert.assert_called_once()
+    upsert_args = mock_table.upsert.call_args[0][0]
+    assert upsert_args["device_id"] == "supa-dev-1"
+    assert upsert_args["device_name"] == "Pixel 9"
+    assert upsert_args["public_key"] == "SupaPubKeyABC"
+
+    # Test get_device found
+    mock_get_response = MagicMock()
+    mock_get_response.data = [{
+        "device_id": "supa-dev-1",
+        "push_token": "ExponentPushToken[supa_tok]",
+        "platform": "android",
+        "device_name": "Pixel 9",
+        "public_key": "SupaPubKeyABC",
+        "registered_at": now_iso,
+        "updated_at": now_iso,
+    }]
+    mock_table.select.return_value.eq.return_value.execute.return_value = mock_get_response
+
+    dev = repo.get_device("supa-dev-1")
+    assert dev is not None
+    assert dev["device_id"] == "supa-dev-1"
+    assert dev["device_name"] == "Pixel 9"
+    assert dev["public_key"] == "SupaPubKeyABC"
+
+    # Test get_device not found
+    mock_empty_response = MagicMock()
+    mock_empty_response.data = []
+    mock_table.select.return_value.eq.return_value.execute.return_value = mock_empty_response
+
+    assert repo.get_device("supa-nonexistent") is None
+
+    # Test error handling and sanitization
+    secret_key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.superSecretJWTToken"
+    mock_table.upsert.return_value.execute.side_effect = RuntimeError(f"DB failed with key {secret_key}")
+
+    with pytest.raises(RepositoryError) as exc_info:
+        repo.upsert_device("err-dev", "ExponentPushToken[tok]")
+
+    assert secret_key not in str(exc_info.value)
+    assert "[REDACTED_JWT]" in str(exc_info.value)
+
+    # Validation errors
+    with pytest.raises(RepositoryError):
+        repo.upsert_device("", "ExponentPushToken[tok]")
+
+    with pytest.raises(RepositoryError):
+        repo.get_device("")
+

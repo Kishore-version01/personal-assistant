@@ -18,18 +18,7 @@ class ConsoleNotificationHandler(NotificationHandler):
     """Outputs notifications to stdout/logger for local/dev environments."""
 
     async def send(self, reminder: ReminderResponse) -> bool:
-        message = (
-            f"\n"
-            f"╔════════════════════════════════════════════════════════════════════╗\n"
-            f"║                      ⏰ REMINDER NOTIFICATION                      ║\n"
-            f"╠════════════════════════════════════════════════════════════════════╣\n"
-            f"║  Title: {reminder.title:<58} ║\n"
-            f"║  Scheduled At: {reminder.scheduled_at.isoformat():<51} ║\n"
-            f"║  Reminder ID:  {reminder.id:<51} ║\n"
-            f"╚════════════════════════════════════════════════════════════════════╝\n"
-        )
-        print(message, flush=True)
-        logger.info(f"Notification dispatched for reminder {reminder.id}: {reminder.title}")
+        logger.info("Notification dispatched for reminder: id=%s", reminder.id)
         return True
 
 

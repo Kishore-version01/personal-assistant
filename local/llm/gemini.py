@@ -18,7 +18,7 @@ class GeminiLLMProvider:
     def __init__(
         self,
         api_key: str | None = None,
-        model_name: str = "gemini-1.5-flash",
+        model_name: str = "gemini-3.8-flash",
         base_url: str = "https://generativelanguage.googleapis.com/v1beta/models",
         timeout: float = 30.0,
         http_client: httpx.Client | None = None,
@@ -41,7 +41,11 @@ class GeminiLLMProvider:
             )
 
         model = request.model or self.model_name
-        url = f"{self.base_url}/{model}:generateContent?key={self._api_key}"
+        url = f"{self.base_url}/{model}:generateContent"
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self._api_key,
+        }
 
         contents: list[dict[str, Any]] = [
             {"role": "user", "parts": [{"text": request.prompt}]}
@@ -61,14 +65,14 @@ class GeminiLLMProvider:
 
         try:
             if self._http_client:
-                response = self._http_client.post(url, json=payload, timeout=self.timeout)
+                response = self._http_client.post(url, json=payload, headers=headers, timeout=self.timeout)
             else:
                 with httpx.Client(timeout=self.timeout) as client:
-                    response = client.post(url, json=payload)
+                    response = client.post(url, json=payload, headers=headers)
 
             if response.status_code != 200:
                 raise LLMProviderError(
-                    f"Gemini API returned HTTP status {response.status_code}: {response.text}"
+                    f"Gemini API returned HTTP status {response.status_code}."
                 )
 
             data = response.json()
@@ -86,11 +90,11 @@ class GeminiLLMProvider:
         except LLMProviderError:
             raise
         except httpx.TimeoutException as te:
-            logger.error("Gemini request timed out")
+            logger.error("Gemini request timed out: exception_type=%s", type(te).__name__)
             raise LLMProviderError("Gemini API request timed out.", original_error=te) from te
         except httpx.HTTPError as he:
-            logger.error(f"Gemini network error: {he}")
-            raise LLMProviderError(f"Gemini HTTP connection error: {he}", original_error=he) from he
+            logger.error("Gemini network error: exception_type=%s", type(he).__name__)
+            raise LLMProviderError(f"Gemini HTTP connection error: {type(he).__name__}", original_error=he) from he
         except Exception as e:
-            logger.error(f"Unexpected error communicating with Gemini API: {e}")
-            raise LLMProviderError(f"Unexpected Gemini provider failure: {e}", original_error=e) from e
+            logger.error("Unexpected error communicating with Gemini API: exception_type=%s", type(e).__name__)
+            raise LLMProviderError(f"Unexpected Gemini provider failure: {type(e).__name__}", original_error=e) from e

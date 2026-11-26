@@ -10,8 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from cloud.api.dependencies import get_session_repository, verify_api_key
 from cloud.db.base import IdempotencyConflictError, RepositoryError, SessionRepository
-from local.agent.reasoning.staging import ActionPlan
-from shared.schemas.commit import CommitPlanRequest, CommitPlanResponse
+from shared.schemas.commit import ActionPlan, CommitPlanRequest, CommitPlanResponse
 
 logger = logging.getLogger("cloud.api.routes.planning")
 

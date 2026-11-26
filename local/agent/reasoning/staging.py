@@ -14,82 +14,16 @@ from typing import TYPE_CHECKING
 import uuid
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from shared.schemas.commit import ActionPlan, StagedAction, StagedActionType
 from shared.schemas.planning import ApprovalStatus
 
 if TYPE_CHECKING:
     from local.agent.reasoning.approval import ApprovalRequest
 
 
-
-
 class StagingError(Exception):
     """Raised when an approval request fails staging validation."""
     pass
-
-
-class StagedActionType(str, Enum):
-    """Supported staged action types for future execution."""
-    CREATE_SCHEDULED_SESSION = "create_scheduled_session"
-
-    def __str__(self) -> str:
-        return self.value
-
-
-class StagedAction(BaseModel):
-    """Immutable representation of a concrete action staged for future execution."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    action_id: str
-    action_type: StagedActionType
-    approval_id: str
-    task_name: str
-    start: datetime
-    end: datetime
-    duration_mins: int
-    recipient: str | None = None
-
-    @model_validator(mode="after")
-    def validate_action_fields(self) -> StagedAction:
-        if self.start.tzinfo is None or self.start.tzinfo.utcoffset(self.start) is None:
-            raise ValueError("start datetime must be timezone-aware.")
-        if self.end.tzinfo is None or self.end.tzinfo.utcoffset(self.end) is None:
-            raise ValueError("end datetime must be timezone-aware.")
-        if self.end <= self.start:
-            raise ValueError("end datetime must be strictly after start datetime.")
-        if self.duration_mins <= 0:
-            raise ValueError("duration_mins must be positive.")
-        calc_duration = (self.end - self.start).total_seconds() / 60
-        if calc_duration != self.duration_mins:
-            raise ValueError(
-                f"duration_mins ({self.duration_mins}) must match difference between start and end ({calc_duration})."
-            )
-        if self.recipient is not None:
-            if not isinstance(self.recipient, str):
-                raise ValueError("recipient must be a string.")
-            if not self.recipient.strip():
-                raise ValueError("recipient must not be empty or whitespace-only.")
-            if len(self.recipient) > 2048:
-                raise ValueError("recipient exceeds maximum length of 2048 characters.")
-        return self
-
-
-class ActionPlan(BaseModel):
-    """Immutable collection of staged actions corresponding to an approved schedule."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    approval_id: str
-    actions: list[StagedAction]
-
-    @model_validator(mode="after")
-    def validate_plan_invariants(self) -> ActionPlan:
-        for action in self.actions:
-            if action.approval_id != self.approval_id:
-                raise ValueError(
-                    f"Action approval_id ({action.approval_id}) does not match ActionPlan approval_id ({self.approval_id})."
-                )
-        return self
 
 
 def stage_approved_schedule(

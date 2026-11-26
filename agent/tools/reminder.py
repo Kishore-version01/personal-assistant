@@ -41,7 +41,7 @@ class CreateReminderTool(BaseTool):
         }
 
         url = f"{self.cloud_api_url}/api/v1/reminders"
-        logger.info(f"Posting reminder to Cloud API at {url}: {payload}")
+        logger.info("Posting reminder to Cloud API: scheduled_at=%s", arguments.scheduled_at.isoformat())
 
         try:
             if self._http_client:
@@ -64,7 +64,7 @@ class CreateReminderTool(BaseTool):
                     error=f"Cloud API returned status {response.status_code}: {response.text}",
                 )
         except Exception as e:
-            logger.error(f"Failed to communicate with Cloud API at {url}: {e}")
+            logger.error("Failed to communicate with Cloud API: exception_type=%s", type(e).__name__)
             return ToolResult(
                 tool=self.name,
                 success=False,

@@ -16,8 +16,7 @@ from cloud.db.base import (
     StaleClaimError,
     compute_plan_fingerprint,
 )
-from local.agent.reasoning.staging import ActionPlan
-from shared.schemas.commit import ClaimedSession, CommitResult
+from shared.schemas.commit import ActionPlan, ClaimedSession, CommitResult
 
 
 
@@ -32,6 +31,10 @@ class InMemorySessionRepository(SessionRepository):
         self._sessions: list[dict[str, Any]] = []
         # device_id -> device record dict
         self._devices: dict[str, dict[str, Any]] = {}
+        # pairing_token -> pairing session dict
+        self._pairing_sessions: dict[str, dict[str, Any]] = {}
+        # primary_device_id -> list of linked secondary device dicts
+        self._linked_devices: dict[str, list[dict[str, Any]]] = {}
 
     def atomic_commit_plan(self, plan: ActionPlan) -> CommitResult:
         """Atomically persist an ActionPlan in memory with idempotency and conflict checking."""
@@ -373,6 +376,8 @@ class InMemorySessionRepository(SessionRepository):
         device_id: str,
         push_token: str,
         platform: str = "unknown",
+        device_name: str | None = None,
+        public_key: str | None = None,
     ) -> dict[str, Any]:
         """Atomically upsert a device registration in memory."""
         if not device_id or not isinstance(device_id, str) or not device_id.strip():
@@ -383,6 +388,8 @@ class InMemorySessionRepository(SessionRepository):
         clean_device_id = device_id.strip()
         clean_push_token = push_token.strip()
         clean_platform = (platform or "unknown").strip().lower()
+        clean_device_name = device_name.strip() if isinstance(device_name, str) and device_name.strip() else None
+        clean_public_key = public_key.strip() if isinstance(public_key, str) and public_key.strip() else None
 
         now_utc = datetime.now(timezone.utc)
 
@@ -391,22 +398,31 @@ class InMemorySessionRepository(SessionRepository):
             if existing is not None:
                 existing["push_token"] = clean_push_token
                 existing["platform"] = clean_platform
+                existing["device_name"] = clean_device_name
+                existing["public_key"] = clean_public_key
                 existing["updated_at"] = now_utc
+                reg_at = existing.get("registered_at", existing.get("created_at", now_utc))
             else:
                 self._devices[clean_device_id] = {
                     "device_id": clean_device_id,
                     "push_token": clean_push_token,
                     "platform": clean_platform,
+                    "device_name": clean_device_name,
+                    "public_key": clean_public_key,
+                    "registered_at": now_utc,
                     "created_at": now_utc,
                     "updated_at": now_utc,
                 }
+                reg_at = now_utc
 
             return {
                 "status": "registered",
                 "device_id": clean_device_id,
                 "push_token": clean_push_token,
                 "platform": clean_platform,
-                "registered_at": now_utc,
+                "device_name": clean_device_name,
+                "public_key": clean_public_key,
+                "registered_at": reg_at,
             }
 
     def get_device(self, device_id: str) -> dict[str, Any] | None:
@@ -420,10 +436,135 @@ class InMemorySessionRepository(SessionRepository):
                 return None
             return copy.deepcopy(record)
 
+    def create_pairing_session(
+        self,
+        pairing_token: str,
+        pairing_code: str,
+        secondary_device_id: str,
+        secondary_device_name: str | None,
+        platform: str,
+        public_key: str | None,
+        expires_at: datetime,
+    ) -> dict[str, Any]:
+        """Create an ephemeral device pairing session for Signal-style QR / Code login."""
+        now_utc = datetime.now(timezone.utc)
+        record = {
+            "pairing_token": pairing_token.strip(),
+            "pairing_code": pairing_code.strip().upper(),
+            "secondary_device_id": secondary_device_id.strip(),
+            "secondary_device_name": secondary_device_name.strip() if secondary_device_name else None,
+            "platform": platform.strip().lower(),
+            "public_key": public_key.strip() if public_key else None,
+            "status": "pending",
+            "primary_device_id": None,
+            "signature": None,
+            "sync_payload": None,
+            "expires_at": expires_at,
+            "created_at": now_utc,
+        }
+        with self._lock:
+            self._pairing_sessions[pairing_token.strip()] = record
+            return copy.deepcopy(record)
+
+    def get_pairing_session(self, pairing_token: str) -> dict[str, Any] | None:
+        """Retrieve an ephemeral pairing session by its secret pairing_token."""
+        now_utc = datetime.now(timezone.utc)
+        with self._lock:
+            session = self._pairing_sessions.get(pairing_token.strip())
+            if not session:
+                return None
+            # Auto-expire if past deadline and still pending
+            if session["status"] == "pending" and now_utc > session["expires_at"]:
+                session["status"] = "expired"
+            return copy.deepcopy(session)
+
+    def get_pairing_session_by_code(self, pairing_code: str) -> dict[str, Any] | None:
+        """Retrieve an active pairing session by its human-readable code (e.g. PA-XXXX)."""
+        clean_code = pairing_code.strip().upper()
+        now_utc = datetime.now(timezone.utc)
+        with self._lock:
+            for session in self._pairing_sessions.values():
+                if session["pairing_code"] == clean_code:
+                    if session["status"] == "pending" and now_utc > session["expires_at"]:
+                        session["status"] = "expired"
+                    return copy.deepcopy(session)
+            return None
+
+    def approve_pairing_session(
+        self,
+        pairing_token: str,
+        primary_device_id: str,
+        signature: str,
+        sync_payload: str,
+    ) -> dict[str, Any] | None:
+        """Approve a pairing session with the primary device's cryptographic signature and sync payload."""
+        now_utc = datetime.now(timezone.utc)
+        with self._lock:
+            session = self._pairing_sessions.get(pairing_token.strip())
+            if not session:
+                return None
+
+            if session["status"] != "pending":
+                return copy.deepcopy(session)
+
+            if now_utc > session["expires_at"]:
+                session["status"] = "expired"
+                return copy.deepcopy(session)
+
+            session["status"] = "approved"
+            session["primary_device_id"] = primary_device_id.strip()
+            session["signature"] = signature.strip()
+            session["sync_payload"] = sync_payload.strip()
+
+            # Record in linked devices table
+            prim_id = primary_device_id.strip()
+            if prim_id not in self._linked_devices:
+                self._linked_devices[prim_id] = []
+
+            # Deduplicate by secondary_device_id
+            sec_id = session["secondary_device_id"]
+            self._linked_devices[prim_id] = [
+                d for d in self._linked_devices[prim_id] if d["secondary_device_id"] != sec_id
+            ]
+
+            linked_record = {
+                "primary_device_id": prim_id,
+                "secondary_device_id": sec_id,
+                "secondary_device_name": session["secondary_device_name"],
+                "platform": session["platform"],
+                "public_key": session["public_key"],
+                "linked_at": now_utc,
+                "last_active_at": now_utc,
+            }
+            self._linked_devices[prim_id].append(linked_record)
+
+            return copy.deepcopy(session)
+
+    def list_linked_devices(self, primary_device_id: str) -> list[dict[str, Any]]:
+        """List all active companion devices linked to this primary controller device."""
+        prim_id = primary_device_id.strip()
+        with self._lock:
+            records = self._linked_devices.get(prim_id, [])
+            return copy.deepcopy(records)
+
+    def revoke_linked_device(self, primary_device_id: str, secondary_device_id: str) -> bool:
+        """Revoke a linked companion device so it can no longer act as a secondary controller."""
+        prim_id = primary_device_id.strip()
+        sec_id = secondary_device_id.strip()
+        with self._lock:
+            records = self._linked_devices.get(prim_id, [])
+            initial_len = len(records)
+            self._linked_devices[prim_id] = [
+                d for d in records if d["secondary_device_id"] != sec_id
+            ]
+            return len(self._linked_devices[prim_id]) < initial_len
+
     def clear(self) -> None:
         """Clear all in-memory repository state."""
         with self._lock:
             self._plans.clear()
             self._sessions.clear()
             self._devices.clear()
+            self._pairing_sessions.clear()
+            self._linked_devices.clear()
 

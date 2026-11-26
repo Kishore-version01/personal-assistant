@@ -70,6 +70,16 @@ class DeviceRegisterRequest(BaseModel):
         default=DevicePlatform.UNKNOWN,
         description="Client device platform ('ios' | 'android' | 'web' | 'unknown')",
     )
+    device_name: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Human-readable client device name",
+    )
+    public_key: str | None = Field(
+        default=None,
+        max_length=512,
+        description="Client public key for end-to-end cryptographic identification",
+    )
 
     @field_validator("device_id")
     @classmethod
@@ -102,6 +112,14 @@ class DeviceRegisterRequest(BaseModel):
                 return v_lower
         return v
 
+    @field_validator("device_name", "public_key")
+    @classmethod
+    def sanitize_optional_fields(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        stripped = v.strip()
+        return stripped if stripped else None
+
 
 class DeviceRegisterResponse(BaseModel):
     """Device registration response payload."""
@@ -110,6 +128,8 @@ class DeviceRegisterResponse(BaseModel):
 
     status: str = Field(default="registered", description="Registration status")
     device_id: str = Field(..., description="Registered device identifier")
+    device_name: str | None = Field(default=None, description="Registered device name")
+    public_key: str | None = Field(default=None, description="Registered client public key")
     registered_at: datetime = Field(..., description="Timestamp of registration in UTC")
 
 
@@ -132,6 +152,8 @@ async def register_device(
             device_id=payload.device_id,
             push_token=payload.push_token,
             platform=platform_str,
+            device_name=payload.device_name,
+            public_key=payload.public_key,
         )
     except RepositoryError as e:
         logger.error("Repository error registering device: %s", e)
@@ -155,5 +177,7 @@ async def register_device(
     return DeviceRegisterResponse(
         status=result.get("status", "registered"),
         device_id=result.get("device_id", payload.device_id),
+        device_name=result.get("device_name", payload.device_name),
+        public_key=result.get("public_key", payload.public_key),
         registered_at=reg_at,
     )

@@ -9,8 +9,7 @@ import json
 import logging
 from typing import Any
 
-from local.agent.reasoning.staging import ActionPlan
-from shared.schemas.commit import ClaimedSession, CommitResult
+from shared.schemas.commit import ActionPlan, ClaimedSession, CommitResult
 
 
 logger = logging.getLogger(__name__)
@@ -217,13 +216,17 @@ class SessionRepository(ABC):
         device_id: str,
         push_token: str,
         platform: str = "unknown",
+        device_name: str | None = None,
+        public_key: str | None = None,
     ) -> dict[str, Any]:
-        """Upsert a device registration record with updated push token and timestamp.
+        """Upsert a device registration record with updated push token, metadata, and timestamp.
 
         Args:
             device_id: Unique device identifier.
             push_token: Valid Expo push token.
             platform: Client platform ('ios', 'android', 'web', 'unknown').
+            device_name: Optional human-readable device name.
+            public_key: Optional client public key.
 
         Returns:
             Dict containing registered device information.
@@ -240,12 +243,51 @@ class SessionRepository(ABC):
             device_id: Unique device identifier.
 
         Returns:
-            Dict containing device record or None if not registered.
+            Dict containing device record (including device_name, public_key) or None if not registered.
 
         Raises:
             RepositoryError: If query fails.
         """
         raise NotImplementedError("get_device is not implemented for this repository.")
+
+    def create_pairing_session(
+        self,
+        pairing_token: str,
+        pairing_code: str,
+        secondary_device_id: str,
+        secondary_device_name: str | None,
+        platform: str,
+        public_key: str | None,
+        expires_at: datetime,
+    ) -> dict[str, Any]:
+        """Create an ephemeral device pairing session for Signal-style QR / Code login."""
+        raise NotImplementedError("create_pairing_session is not implemented.")
+
+    def get_pairing_session(self, pairing_token: str) -> dict[str, Any] | None:
+        """Retrieve an ephemeral pairing session by its secret pairing_token."""
+        raise NotImplementedError("get_pairing_session is not implemented.")
+
+    def get_pairing_session_by_code(self, pairing_code: str) -> dict[str, Any] | None:
+        """Retrieve an active pairing session by its human-readable code (e.g. PA-XXXX)."""
+        raise NotImplementedError("get_pairing_session_by_code is not implemented.")
+
+    def approve_pairing_session(
+        self,
+        pairing_token: str,
+        primary_device_id: str,
+        signature: str,
+        sync_payload: str,
+    ) -> dict[str, Any] | None:
+        """Approve a pairing session with the primary device's cryptographic signature and sync payload."""
+        raise NotImplementedError("approve_pairing_session is not implemented.")
+
+    def list_linked_devices(self, primary_device_id: str) -> list[dict[str, Any]]:
+        """List all active companion devices linked to this primary controller device."""
+        raise NotImplementedError("list_linked_devices is not implemented.")
+
+    def revoke_linked_device(self, primary_device_id: str, secondary_device_id: str) -> bool:
+        """Revoke a linked companion device so it can no longer act as a secondary controller."""
+        raise NotImplementedError("revoke_linked_device is not implemented.")
 
 
 
