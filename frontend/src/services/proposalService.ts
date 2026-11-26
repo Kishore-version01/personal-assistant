@@ -71,9 +71,6 @@ export class ProposalService {
     }
 
     const deliveryMethod: DeliveryMethod = params.deliveryMethod ?? 'cloud';
-    if (deliveryMethod === 'cloud') {
-      warnings.push('Cloud delivery requested: Cloud synchronization and commit are scheduled for Phase 4.6.');
-    }
 
     const actionItem: ProposedActionItem = {
       id: generateId(),
@@ -151,9 +148,6 @@ export class ProposalService {
     }
 
     const deliveryMethod: DeliveryMethod = params.deliveryMethod ?? 'cloud';
-    if (deliveryMethod === 'cloud') {
-      warnings.push('Cloud delivery requested: Cloud synchronization and commit are deferred to Phase 4.6.');
-    }
 
     const feasibilityStatus: FeasibilityStatus = hasPastSession ? 'partial' : 'feasible';
 
@@ -274,9 +268,6 @@ export class ProposalService {
     const warnings: string[] = [];
     if (isPast) {
       warnings.push('The edited time is in the past. It will trigger immediately if approved.');
-    }
-    if (newDeliveryMethod === 'cloud') {
-      warnings.push('Cloud delivery requested: Cloud synchronization and commit are deferred to Phase 4.6.');
     }
 
     // Atomically update proposal with new version, reset approval, and guard against execution races

@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -28,12 +29,46 @@ import {
   ConnectionTestResult,
 } from '../services/connection';
 import { privacyPolicyService } from '../services/privacyPolicy';
+import {
+  getUserProfile,
+  getDeviceIdentity,
+  saveUserProfile,
+  clearUserProfile,
+  clearDeviceIdentity,
+  setOnboardingComplete,
+  UserProfile,
+  DeviceIdentity,
+} from '../services/identityService';
+import { pairingService, LinkedDevice } from '../services/pairingService';
 
 interface SettingsScreenProps {
   onBack: () => void;
+  onOpenPairing?: () => void;
 }
 
-export function SettingsScreen({ onBack }: SettingsScreenProps) {
+function formatFingerprint(key?: string): string {
+  if (!key || key.length < 16) return key || 'Not Registered';
+  return `${key.slice(0, 8)}...${key.slice(-8)}`;
+}
+
+export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
+  // --- Section 0: Identity & Device State ---
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [deviceIdentity, setDeviceIdentity] = useState<DeviceIdentity | null>(null);
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+
+  // Companion Device Linking State (Signal / QR Model)
+  const [linkedDevices, setLinkedDevices] = useState<LinkedDevice[]>([]);
+  const [isLoadingDevices, setIsLoadingDevices] = useState(false);
+  const [isLinkingDevice, setIsLinkingDevice] = useState(false);
+  const [pairingCodeInput, setPairingCodeInput] = useState('');
+  const [isApprovingPairing, setIsApprovingPairing] = useState(false);
+  const [pairingStatusMessage, setPairingStatusMessage] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [revokingDeviceId, setRevokingDeviceId] = useState<string | null>(null);
+
   // --- Section A: Gemini API State ---
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
   const [showGeminiKey, setShowGeminiKey] = useState(false);
@@ -50,6 +85,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [cloudTestResult, setCloudTestResult] = useState<ConnectionTestResult | null>(null);
   const [cloudUrlWarning, setCloudUrlWarning] = useState<string | null>(null);
   const [cloudUrlError, setCloudUrlError] = useState<string | null>(null);
+  const [showCustomServerConfig, setShowCustomServerConfig] = useState(false);
 
   // --- Section C: Notification State ---
   const [notificationStatus, setNotificationStatus] = useState<NotificationRegistrationResult>(() =>
@@ -68,6 +104,27 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
 
   // Load existing credential statuses and stored non-secret config
   const loadConfigurationStatus = useCallback(async () => {
+    // 0. Load User Profile and Device Identity
+    try {
+      const profile = await getUserProfile();
+      setUserProfile(profile);
+      if (profile?.displayName) {
+        setEditDisplayName(profile.displayName);
+      }
+      const identity = await getDeviceIdentity();
+      setDeviceIdentity(identity);
+      if (identity?.role === 'primary') {
+        try {
+          const devices = await pairingService.listLinkedDevices();
+          setLinkedDevices(devices);
+        } catch {
+          // Graceful fallback
+        }
+      }
+    } catch {
+      // Ignore identity fetch errors in settings
+    }
+
     // 1. Check Gemini key presence (do NOT read the key into visible state)
     const geminiResult = await SecureCredentialStore.getItem(STORAGE_KEYS.GEMINI_API_KEY);
     setIsGeminiConfigured(Boolean(geminiResult.value && geminiResult.value.trim().length > 0));
@@ -95,6 +152,100 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   useEffect(() => {
     loadConfigurationStatus();
   }, [loadConfigurationStatus]);
+
+  // Handle Profile Update
+  const handleSaveProfile = async () => {
+    const trimmed = editDisplayName.trim();
+    if (!trimmed) {
+      setStatusMessage({ text: 'Display name cannot be empty.', isError: true });
+      return;
+    }
+    setIsSavingProfile(true);
+    try {
+      const updated = await saveUserProfile({ displayName: trimmed });
+      setUserProfile(updated);
+      setIsEditingProfile(false);
+      setStatusMessage({ text: 'Display name updated successfully.' });
+    } catch {
+      setStatusMessage({ text: 'Failed to update display name.', isError: true });
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  // Handle Identity Reset
+  const handleResetIdentity = async () => {
+    setIsResetting(true);
+    try {
+      await clearUserProfile();
+      await clearDeviceIdentity();
+      await setOnboardingComplete(false);
+      setStatusMessage({ text: 'Identity and keys reset. Restart the app to re-run onboarding.' });
+      onBack();
+    } catch {
+      setStatusMessage({ text: 'Failed to reset device identity.', isError: true });
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
+  // --- Companion Device Pairing Handlers ---
+  const refreshLinkedDevices = async () => {
+    setIsLoadingDevices(true);
+    try {
+      const devices = await pairingService.listLinkedDevices();
+      setLinkedDevices(devices);
+    } catch {
+      // Graceful fallback
+    } finally {
+      setIsLoadingDevices(false);
+    }
+  };
+
+  const handleApprovePairing = async () => {
+    const code = pairingCodeInput.trim().toUpperCase();
+    if (!code) {
+      setPairingStatusMessage({ text: 'Please enter the pairing code from your computer (e.g. PA-A1B2)', isError: true });
+      return;
+    }
+    setIsApprovingPairing(true);
+    setPairingStatusMessage(null);
+    try {
+      const res = await pairingService.claimAndApprovePairing(code);
+      if (!res.success) {
+        setPairingStatusMessage({ text: res.error || 'Failed to authorize companion device.', isError: true });
+      } else {
+        setPairingStatusMessage({ text: `Successfully linked ${res.secondaryDeviceName || 'Companion Device'}!` });
+        setPairingCodeInput('');
+        setIsLinkingDevice(false);
+        await refreshLinkedDevices();
+      }
+    } catch (err) {
+      setPairingStatusMessage({
+        text: err instanceof Error ? err.message : 'Error authorizing pairing session.',
+        isError: true,
+      });
+    } finally {
+      setIsApprovingPairing(false);
+    }
+  };
+
+  const handleRevokeDevice = async (secondaryDeviceId: string) => {
+    setRevokingDeviceId(secondaryDeviceId);
+    try {
+      const ok = await pairingService.revokeLinkedDevice(secondaryDeviceId);
+      if (ok) {
+        setStatusMessage({ text: 'Companion device revoked successfully.' });
+        await refreshLinkedDevices();
+      } else {
+        setStatusMessage({ text: 'Failed to revoke companion device.', isError: true });
+      }
+    } catch {
+      setStatusMessage({ text: 'Error revoking companion device.', isError: true });
+    } finally {
+      setRevokingDeviceId(null);
+    }
+  };
 
   // Handle URL text changes
   const handleUrlChange = (text: string) => {
@@ -257,6 +408,236 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           </View>
         )}
 
+        {/* SECTION 0: This Device & Profile */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.sectionTitle}>0. Device & User Identity</Text>
+            <View style={[styles.badge, { backgroundColor: '#DCFCE7' }]}>
+              <Text style={[styles.badgeText, { color: '#15803D' }]}>
+                {deviceIdentity?.role === 'primary' ? 'PRIMARY CONTROLLER' : 'SECONDARY'}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={styles.cardDescription}>
+            Cryptographic identity generated locally. No central user database or password required.
+          </Text>
+
+          {/* Profile details */}
+          <View style={styles.identityList}>
+            <View style={styles.identityRow}>
+              <Text style={styles.identityLabel}>User Persona:</Text>
+              <Text style={styles.identityValue}>{userProfile?.displayName || 'Anonymous User'}</Text>
+            </View>
+            <View style={styles.identityRow}>
+              <Text style={styles.identityLabel}>Timezone:</Text>
+              <Text style={styles.identityValue}>{userProfile?.timezone || 'Auto-detected'}</Text>
+            </View>
+            <View style={styles.identityRow}>
+              <Text style={styles.identityLabel}>Device Model:</Text>
+              <Text style={styles.identityValue}>{deviceIdentity?.deviceName || 'Local Device'}</Text>
+            </View>
+            <View style={styles.identityRow}>
+              <Text style={styles.identityLabel}>Platform:</Text>
+              <Text style={styles.identityValue}>{deviceIdentity?.platform?.toUpperCase() || 'UNKNOWN'}</Text>
+            </View>
+            <View style={styles.identityRow}>
+              <Text style={styles.identityLabel}>Public Key Fingerprint:</Text>
+              <Text style={[styles.identityValue, styles.monospaceText]}>
+                {formatFingerprint(deviceIdentity?.publicKey)}
+              </Text>
+            </View>
+          </View>
+
+          {/* Edit Display Name */}
+          {isEditingProfile ? (
+            <View style={{ marginTop: 12 }}>
+              <Text style={styles.inputLabel}>Edit Display Name</Text>
+              <TextInput
+                style={styles.textInputFull}
+                value={editDisplayName}
+                onChangeText={setEditDisplayName}
+                placeholder="Enter your name"
+                placeholderTextColor="#94A3B8"
+              />
+              <View style={styles.buttonRow}>
+                <TouchableOpacity
+                  style={[styles.primaryButton, isSavingProfile && styles.buttonDisabled]}
+                  onPress={handleSaveProfile}
+                  disabled={isSavingProfile}
+                >
+                  {isSavingProfile ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.primaryButtonText}>Save Name</Text>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.secondaryButton}
+                  onPress={() => setIsEditingProfile(false)}
+                >
+                  <Text style={styles.secondaryButtonText}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <View style={[styles.buttonRow, { marginTop: 12 }]}>
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={() => setIsEditingProfile(true)}
+              >
+                <Text style={styles.secondaryButtonText}>✏️ Edit Display Name</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.secondaryButton, { borderColor: '#FECACA' }]}
+                onPress={handleResetIdentity}
+                disabled={isResetting}
+              >
+                <Text style={[styles.secondaryButtonText, { color: '#DC2626' }]}>
+                  {isResetting ? 'Resetting...' : '🔄 Reset Identity'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* Companion Devices Management (Signal Model) */}
+          {deviceIdentity?.role === 'primary' && (
+            <View style={styles.companionSection}>
+              <View style={styles.cardDivider} />
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.subSectionTitle}>🔗 Linked Companion Devices (Web / PC)</Text>
+                <TouchableOpacity
+                  style={styles.smallOutlineButton}
+                  onPress={refreshLinkedDevices}
+                  disabled={isLoadingDevices}
+                >
+                  <Text style={styles.smallOutlineButtonText}>
+                    {isLoadingDevices ? 'Refreshing...' : '🔄 Refresh'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.cardDescription}>
+                Authorize desktop computers or web browsers to access your personal assistant without passwords or email accounts.
+              </Text>
+
+              {pairingStatusMessage && (
+                <View
+                  style={[
+                    styles.resultBox,
+                    pairingStatusMessage.isError ? styles.resultBoxError : styles.resultBoxSuccess,
+                    { marginVertical: 8 },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.resultText,
+                      pairingStatusMessage.isError ? styles.resultTextError : styles.resultTextSuccess,
+                    ]}
+                  >
+                    {pairingStatusMessage.text}
+                  </Text>
+                </View>
+              )}
+
+              {isLinkingDevice ? (
+                <View style={styles.linkFormBox}>
+                  <Text style={styles.inputLabel}>Enter 6-Character Code from Computer:</Text>
+                  <TextInput
+                    style={[styles.textInputFull, styles.pairingCodeInput]}
+                    placeholder="e.g. PA-XXXX"
+                    placeholderTextColor="#94A3B8"
+                    value={pairingCodeInput}
+                    onChangeText={setPairingCodeInput}
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    maxLength={10}
+                  />
+                  <View style={styles.buttonRow}>
+                    <TouchableOpacity
+                      style={[styles.primaryButton, isApprovingPairing && styles.buttonDisabled]}
+                      onPress={handleApprovePairing}
+                      disabled={isApprovingPairing}
+                    >
+                      {isApprovingPairing ? (
+                        <ActivityIndicator color="#FFFFFF" size="small" />
+                      ) : (
+                        <Text style={styles.primaryButtonText}>Authorize Device</Text>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.secondaryButton}
+                      onPress={() => {
+                        setIsLinkingDevice(false);
+                        setPairingStatusMessage(null);
+                      }}
+                    >
+                      <Text style={styles.secondaryButtonText}>Cancel</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.primaryButton, { marginVertical: 8 }]}
+                  onPress={() => {
+                    setIsLinkingDevice(true);
+                    setPairingStatusMessage(null);
+                  }}
+                >
+                  <Text style={styles.primaryButtonText}>➕ Link New Companion Device</Text>
+                </TouchableOpacity>
+              )}
+
+              {/* List of active linked companion devices */}
+              <View style={styles.linkedDevicesList}>
+                {linkedDevices.length === 0 ? (
+                  <Text style={styles.emptyListText}>No companion devices currently linked.</Text>
+                ) : (
+                  linkedDevices.map((dev) => (
+                    <View key={dev.secondary_device_id} style={styles.deviceCard}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.deviceNameText}>
+                          💻 {dev.secondary_device_name || 'Companion Device'}
+                        </Text>
+                        <Text style={styles.deviceMetaText}>
+                          Platform: {dev.platform.toUpperCase()}
+                          {dev.linked_at ? ` • Linked: ${new Date(dev.linked_at).toLocaleDateString()}` : ''}
+                        </Text>
+                        <Text style={[styles.deviceMetaText, styles.monospaceText]}>
+                          ID: {dev.secondary_device_id.slice(0, 12)}...
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.revokeButton}
+                        onPress={() => handleRevokeDevice(dev.secondary_device_id)}
+                        disabled={revokingDeviceId === dev.secondary_device_id}
+                      >
+                        <Text style={styles.revokeButtonText}>
+                          {revokingDeviceId === dev.secondary_device_id ? 'Revoking...' : 'Revoke'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))
+                )}
+              </View>
+            </View>
+          )}
+
+          {/* Web / Secondary Device: Quick button to pair with primary phone */}
+          {Platform.OS === 'web' && onOpenPairing && (
+            <View style={{ marginTop: 14 }}>
+              <TouchableOpacity
+                style={[styles.secondaryButton, { borderColor: '#3B82F6' }]}
+                onPress={onOpenPairing}
+              >
+                <Text style={[styles.secondaryButtonText, { color: '#2563EB' }]}>
+                  📱 Show Pairing QR / Login Screen
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+
         {/* SECTION A: Gemini API Configuration */}
         <View style={styles.card}>
           <View style={styles.cardHeader}>
@@ -352,110 +733,154 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         {/* SECTION B: Cloud Backend Configuration */}
         <View style={styles.card}>
           <View style={styles.cardHeader}>
-            <Text style={styles.sectionTitle}>2. Cloud Backend Service</Text>
+            <Text style={styles.sectionTitle}>2. Cloud Reminder Delivery</Text>
             <View
               style={[
                 styles.badge,
-                { backgroundColor: cloudUrlInput.trim() ? '#DCFCE7' : '#F1F5F9' },
+                { backgroundColor: cloudUrlInput.trim() ? '#E0E7FF' : '#DCFCE7' },
               ]}
             >
               <Text
                 style={[
                   styles.badgeText,
-                  { color: cloudUrlInput.trim() ? '#15803D' : '#64748B' },
+                  { color: cloudUrlInput.trim() ? '#4338CA' : '#15803D' },
                 ]}
               >
-                {cloudUrlInput.trim() ? 'URL SET' : 'URL MISSING'}
+                {cloudUrlInput.trim() ? 'CUSTOM SERVER' : 'MANAGED CLOUD ACTIVE'}
               </Text>
             </View>
           </View>
 
           <Text style={styles.cardDescription}>
-            Backend service for persistence, scheduling, and notifications. Test connection calls
-            the verified GET /health endpoint without mutating data.
+            Always-on background worker provided by Personal AI to deliver scheduled reminders when your device is asleep or the app is closed.
           </Text>
 
-          <Text style={styles.inputLabel}>Cloud API Base URL</Text>
-          <TextInput
-            style={styles.textInputFull}
-            placeholder="http://192.168.1.10:8000 or https://..."
-            placeholderTextColor="#94A3B8"
-            value={cloudUrlInput}
-            onChangeText={handleUrlChange}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-          />
-
-          {cloudUrlWarning && (
-            <Text style={styles.warningText}>⚠️ {cloudUrlWarning}</Text>
-          )}
-          {cloudUrlError && (
-            <Text style={styles.errorText}>❌ {cloudUrlError}</Text>
-          )}
-
-          <Text style={[styles.inputLabel, { marginTop: 12 }]}>
-            Cloud API Key (X-API-Key)
-            {isCloudKeyConfigured ? ' [CONFIGURED]' : ' [OPTIONAL]'}
-          </Text>
-          <View style={styles.inputWrapper}>
-            <TextInput
-              style={styles.textInput}
-              placeholder={isCloudKeyConfigured ? 'Enter new key to replace' : 'Enter CLOUD_API_KEY'}
-              placeholderTextColor="#94A3B8"
-              value={cloudKeyInput}
-              onChangeText={setCloudKeyInput}
-              secureTextEntry={!showCloudKey}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <TouchableOpacity
-              style={styles.showHideButton}
-              onPress={() => setShowCloudKey((prev) => !prev)}
-            >
-              <Text style={styles.showHideText}>{showCloudKey ? 'Hide' : 'Show'}</Text>
-            </TouchableOpacity>
+          {/* Delivery & Fallback info callout */}
+          <View style={styles.identityList}>
+            <View style={styles.identityRow}>
+              <Text style={styles.identityLabel}>Provider:</Text>
+              <Text style={styles.identityValue}>
+                {cloudUrlInput.trim() ? 'Custom Self-Hosted' : 'Personal AI Cloud Service'}
+              </Text>
+            </View>
+            <View style={styles.identityRow}>
+              <Text style={styles.identityLabel}>Offline Fallback:</Text>
+              <Text style={[styles.identityValue, { color: '#15803D' }]}>
+                ✓ Active (Local SQLite + OS Alarms)
+              </Text>
+            </View>
+            <View style={styles.identityRow}>
+              <Text style={styles.identityLabel}>Configuration:</Text>
+              <Text style={styles.identityValue}>
+                {cloudUrlInput.trim() ? cloudUrlInput.trim() : 'Automatic (Included by default)'}
+              </Text>
+            </View>
           </View>
 
-          <View style={styles.buttonRow}>
-            <TouchableOpacity style={styles.primaryButton} onPress={handleSaveCloudConfig}>
-              <Text style={styles.primaryButtonText}>Save Cloud Config</Text>
-            </TouchableOpacity>
-
-            {isCloudKeyConfigured && (
-              <TouchableOpacity style={styles.secondaryButton} onPress={handleClearCloudKey}>
-                <Text style={styles.secondaryButtonText}>Clear Key</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
+          {/* Developer / Custom Server Toggle */}
           <TouchableOpacity
-            style={[styles.testButton, cloudTesting && styles.buttonDisabled]}
-            onPress={handleTestCloud}
-            disabled={cloudTesting || !cloudUrlInput.trim()}
+            style={[styles.secondaryButton, { marginTop: 8 }]}
+            onPress={() => setShowCustomServerConfig((prev) => !prev)}
           >
-            {cloudTesting ? (
-              <ActivityIndicator color="#2563EB" size="small" />
-            ) : (
-              <Text style={styles.testButtonText}>Test Cloud Connection</Text>
-            )}
+            <Text style={styles.secondaryButtonText}>
+              {showCustomServerConfig ? '▲ Hide Custom Server Settings' : '⚙️ Custom Server Override (Advanced)'}
+            </Text>
           </TouchableOpacity>
 
-          {cloudTestResult && (
-            <View
-              style={[
-                styles.resultBox,
-                cloudTestResult.success ? styles.resultBoxSuccess : styles.resultBoxError,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.resultText,
-                  cloudTestResult.success ? styles.resultTextSuccess : styles.resultTextError,
-                ]}
-              >
-                {cloudTestResult.success ? cloudTestResult.message : cloudTestResult.error}
+          {showCustomServerConfig && (
+            <View style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+              <Text style={styles.inputLabel}>Custom Cloud Base URL</Text>
+              <TextInput
+                style={styles.textInputFull}
+                placeholder="http://192.168.1.10:8000 or https://..."
+                placeholderTextColor="#94A3B8"
+                value={cloudUrlInput}
+                onChangeText={handleUrlChange}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+              />
+
+              {cloudUrlWarning && (
+                <Text style={styles.warningText}>⚠️ {cloudUrlWarning}</Text>
+              )}
+              {cloudUrlError && (
+                <Text style={styles.errorText}>❌ {cloudUrlError}</Text>
+              )}
+
+              <Text style={[styles.inputLabel, { marginTop: 10 }]}>
+                Custom API Key (X-API-Key)
+                {isCloudKeyConfigured ? ' [CONFIGURED]' : ' [OPTIONAL]'}
               </Text>
+              <View style={styles.inputWrapper}>
+                <TextInput
+                  style={styles.textInput}
+                  placeholder={isCloudKeyConfigured ? 'Enter new key to replace' : 'Enter CLOUD_API_KEY'}
+                  placeholderTextColor="#94A3B8"
+                  value={cloudKeyInput}
+                  onChangeText={setCloudKeyInput}
+                  secureTextEntry={!showCloudKey}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <TouchableOpacity
+                  style={styles.showHideButton}
+                  onPress={() => setShowCloudKey((prev) => !prev)}
+                >
+                  <Text style={styles.showHideText}>{showCloudKey ? 'Hide' : 'Show'}</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.buttonRow}>
+                <TouchableOpacity style={styles.primaryButton} onPress={handleSaveCloudConfig}>
+                  <Text style={styles.primaryButtonText}>Save Custom Server</Text>
+                </TouchableOpacity>
+
+                {cloudUrlInput.trim().length > 0 && (
+                  <TouchableOpacity
+                    style={styles.secondaryButton}
+                    onPress={async () => {
+                      await AppConfigStore.deleteItem(CONFIG_KEYS.CLOUD_API_BASE_URL);
+                      setCloudUrlInput('');
+                      setStatusMessage({ text: 'Reverted to default managed cloud service.' });
+                    }}
+                  >
+                    <Text style={styles.secondaryButtonText}>Revert to Default</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {cloudUrlInput.trim().length > 0 && (
+                <TouchableOpacity
+                  style={[styles.testButton, cloudTesting && styles.buttonDisabled]}
+                  onPress={handleTestCloud}
+                  disabled={cloudTesting || !cloudUrlInput.trim()}
+                >
+                  {cloudTesting ? (
+                    <ActivityIndicator color="#2563EB" size="small" />
+                  ) : (
+                    <Text style={styles.testButtonText}>Test Custom Connection</Text>
+                  )}
+                </TouchableOpacity>
+              )}
+
+              {cloudTestResult && (
+                <View
+                  style={[
+                    styles.resultBox,
+                    cloudTestResult.success ? styles.resultBoxSuccess : styles.resultBoxError,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.resultText,
+                      cloudTestResult.success ? styles.resultTextSuccess : styles.resultTextError,
+                    ]}
+                  >
+                    {cloudTestResult.success ? cloudTestResult.message : cloudTestResult.error}
+                  </Text>
+                </View>
+              )}
             </View>
           )}
         </View>
@@ -848,5 +1273,123 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 16,
     color: '#92400E',
+  },
+  identityList: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 12,
+    marginBottom: 6,
+  },
+  identityRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 5,
+  },
+  identityLabel: {
+    fontSize: 13,
+    color: '#64748B',
+    fontWeight: '500',
+  },
+  identityValue: {
+    fontSize: 13,
+    color: '#0F172A',
+    fontWeight: '600',
+  },
+  monospaceText: {
+    fontFamily: Platform.select({ ios: 'Courier', android: 'monospace', default: 'monospace' }),
+    fontSize: 12,
+    color: '#2563EB',
+  },
+  companionSection: {
+    marginTop: 14,
+  },
+  cardDivider: {
+    height: 1,
+    backgroundColor: '#E2E8F0',
+    marginVertical: 12,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  subSectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  smallOutlineButton: {
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 6,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+  },
+  smallOutlineButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  linkFormBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    padding: 12,
+    marginVertical: 8,
+  },
+  pairingCodeInput: {
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+    letterSpacing: 2,
+  },
+  linkedDevicesList: {
+    marginTop: 8,
+  },
+  emptyListText: {
+    fontSize: 13,
+    color: '#94A3B8',
+    fontStyle: 'italic',
+    marginVertical: 4,
+  },
+  deviceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 10,
+    marginVertical: 4,
+  },
+  deviceNameText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E293B',
+    marginBottom: 2,
+  },
+  deviceMetaText: {
+    fontSize: 11,
+    color: '#64748B',
+  },
+  revokeButton: {
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    marginLeft: 8,
+  },
+  revokeButtonText: {
+    color: '#DC2626',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   ScrollView,
   AppState,
+  Platform,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -19,9 +20,13 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { ChatScreen } from './src/screens/ChatScreen';
 import { reminderReconciliationService } from './src/services/reconciliation';
 import { proposalExecutionService } from './src/services/proposalExecutionService';
+import { isOnboardingComplete } from './src/services/identityService';
+import { OnboardingScreen } from './src/screens/OnboardingScreen';
+import { DeviceLoginScreen } from './src/screens/DeviceLoginScreen';
 
 export default function App() {
-  const [currentScreen, setCurrentScreen] = useState<'chat' | 'home' | 'settings'>('chat');
+  const [isOnboarded, setIsOnboarded] = useState<boolean | null>(null);
+  const [currentScreen, setCurrentScreen] = useState<'chat' | 'home' | 'settings' | 'pairing'>('chat');
   const [registration, setRegistration] = useState<NotificationRegistrationResult>(() =>
     notificationService.getStatus()
   );
@@ -61,7 +66,16 @@ export default function App() {
     // 3. Trigger initial startup reconciliation & crash recovery
     runReconciliationAndRecovery();
 
-    // 4. Wire AppState listener for foreground resume reconciliation & crash recovery
+    // 4. Check initial onboarding completion status
+    isOnboardingComplete()
+      .then((completed) => {
+        setIsOnboarded(completed);
+      })
+      .catch(() => {
+        setIsOnboarded(true); // Graceful fallback
+      });
+
+    // 5. Wire AppState listener for foreground resume reconciliation & crash recovery
     const appStateSubscription = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'active') {
         runReconciliationAndRecovery();
@@ -101,6 +115,66 @@ export default function App() {
     }
   };
 
+  if (isOnboarded === null) {
+    return (
+      <SafeAreaProvider>
+        <StatusBar style="dark" />
+        <SafeAreaView style={[styles.safeArea, { justifyContent: 'center', alignItems: 'center' }]}>
+          <ActivityIndicator size="large" color="#2563EB" />
+        </SafeAreaView>
+      </SafeAreaProvider>
+    );
+  }
+
+  if (!isOnboarded) {
+    if (Platform.OS === 'web') {
+      return (
+        <SafeAreaProvider>
+          <StatusBar style="dark" />
+          <DeviceLoginScreen
+            onLoginSuccess={() => {
+              setIsOnboarded(true);
+              setCurrentScreen('chat');
+            }}
+            onSkipStandalone={() => {
+              setIsOnboarded(true);
+              setCurrentScreen('chat');
+            }}
+          />
+        </SafeAreaProvider>
+      );
+    }
+
+    return (
+      <SafeAreaProvider>
+        <StatusBar style="dark" />
+        <OnboardingScreen
+          onComplete={() => {
+            setIsOnboarded(true);
+            setCurrentScreen('chat');
+          }}
+        />
+      </SafeAreaProvider>
+    );
+  }
+
+  if (currentScreen === 'pairing') {
+    return (
+      <SafeAreaProvider>
+        <StatusBar style="dark" />
+        <DeviceLoginScreen
+          onLoginSuccess={() => {
+            setIsOnboarded(true);
+            setCurrentScreen('chat');
+          }}
+          onSkipStandalone={() => {
+            setCurrentScreen('chat');
+          }}
+        />
+      </SafeAreaProvider>
+    );
+  }
+
   if (currentScreen === 'settings') {
     return (
       <SafeAreaProvider>
@@ -110,6 +184,7 @@ export default function App() {
             setCurrentScreen('chat');
             setRegistration(notificationService.getStatus());
           }}
+          onOpenPairing={() => setCurrentScreen('pairing')}
         />
       </SafeAreaProvider>
     );

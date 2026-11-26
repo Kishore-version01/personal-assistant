@@ -17,9 +17,14 @@ export interface ConnectionTestResult {
 }
 
 /**
- * Supported Gemini inference model for lightweight connectivity verification.
+ * Supported Gemini inference models for connectivity verification and inference.
  */
-export const DEFAULT_GEMINI_TEST_MODEL = 'gemini-1.5-flash';
+export const DEFAULT_GEMINI_TEST_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-2.5-flash',
+];
 export const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 /**
@@ -98,7 +103,7 @@ export function validateCloudUrl(rawUrl: unknown): UrlValidationResult {
 export async function testGeminiConnection(
   explicitKey?: string,
   model = DEFAULT_GEMINI_TEST_MODEL,
-  timeoutMs = 10000
+  timeoutMs = 15000
 ): Promise<ConnectionTestResult> {
   let apiKey = explicitKey?.trim();
 
@@ -115,70 +120,109 @@ export async function testGeminiConnection(
     };
   }
 
-  const endpoint = `${GEMINI_API_BASE_URL}/${model}:generateContent`;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const modelsToTry = [model, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== model)];
+  let lastErrorResult: ConnectionTestResult | null = null;
 
-  try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
-        generationConfig: { maxOutputTokens: 1 },
-      }),
-      signal: controller.signal,
-    });
+  for (const currentModel of modelsToTry) {
+    const endpoint = `${GEMINI_API_BASE_URL}/${currentModel}:generateContent`;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    clearTimeout(timeoutId);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
+          generationConfig: { maxOutputTokens: 1 },
+        }),
+        signal: controller.signal,
+      });
 
-    if (response.ok) {
-      return {
-        success: true,
-        statusCode: response.status,
-        message: `Connected to Google Gemini successfully (${model}).`,
-      };
-    }
+      clearTimeout(timeoutId);
 
-    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      if (response.ok) {
+        return {
+          success: true,
+          statusCode: response.status,
+          message: `Connected to Google Gemini successfully (${currentModel}).`,
+        };
+      }
+
+      const errJson =
+        typeof response.json === 'function' ? await response.json().catch(() => null) : null;
+      const detail = errJson?.error?.message;
+
+      // If credentials rejected (400, 401, 403), do not retry other models (the key itself is invalid)
+      if (response.status === 400 || response.status === 401 || response.status === 403) {
+        return {
+          success: false,
+          statusCode: response.status,
+          error: detail
+            ? `Gemini API error (HTTP ${response.status}): ${detail}`
+            : `Gemini rejected the API key (HTTP ${response.status}). Please check that the key is valid and has Gemini API enabled.`,
+        };
+      }
+
+      // If rate limited (429), return immediately
+      if (response.status === 429) {
+        return {
+          success: false,
+          statusCode: response.status,
+          error: detail || 'Gemini rate limit reached (HTTP 429). Please wait before testing again.',
+        };
+      }
+
+      // If 404 (model retired/unsupported) or 503 (model experiencing high demand), try next candidate model
+      if (response.status === 404 || response.status === 503) {
+        lastErrorResult = {
+          success: false,
+          statusCode: response.status,
+          error:
+            response.status === 503
+              ? detail || 'Google servers are temporarily experiencing high demand (HTTP 503).'
+              : detail || `Model ${currentModel} is not available (HTTP 404).`,
+        };
+        continue;
+      }
+
       return {
         success: false,
         statusCode: response.status,
-        error: `Gemini rejected the API key (HTTP ${response.status}). Please check that the key is valid and has Gemini API enabled.`,
+        error: detail
+          ? `Gemini service error (HTTP ${response.status}): ${detail}`
+          : `Gemini service returned an error (HTTP ${response.status}).`,
       };
-    }
+    } catch (err: unknown) {
+      clearTimeout(timeoutId);
 
-    if (response.status === 429) {
+      if (
+        err instanceof Error &&
+        (err.name === 'AbortError' || err.message?.toLowerCase().includes('abort'))
+      ) {
+        return {
+          success: false,
+          error: `Request timed out after ${timeoutMs / 1000} seconds connecting to Gemini.`,
+        };
+      }
+
+      const msg = err instanceof Error ? err.message : String(err);
       return {
         success: false,
-        statusCode: response.status,
-        error: 'Gemini rate limit reached (HTTP 429). Please wait before testing again.',
+        error: `Network unavailable or failed to connect to Google Gemini (${msg}). Check your internet connection.`,
       };
     }
-
-    return {
-      success: false,
-      statusCode: response.status,
-      error: `Gemini service returned an error (HTTP ${response.status}).`,
-    };
-  } catch (err: unknown) {
-    clearTimeout(timeoutId);
-
-    if (err instanceof Error && err.name === 'AbortError') {
-      return {
-        success: false,
-        error: `Request timed out after ${timeoutMs / 1000} seconds connecting to Gemini.`,
-      };
-    }
-
-    return {
-      success: false,
-      error: 'Network unavailable or failed to connect to Google Gemini. Check your internet connection.',
-    };
   }
+
+  return (
+    lastErrorResult ?? {
+      success: false,
+      error: 'Failed to connect to any supported Gemini models.',
+    }
+  );
 }
 
 /**

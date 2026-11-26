@@ -12,6 +12,9 @@ module.exports = {
       },
     ],
   },
+  moduleNameMapper: {
+    '^react-native$': '<rootDir>/src/__mocks__/react-native.ts',
+  },
   resetMocks: true,
   clearMocks: true,
 };

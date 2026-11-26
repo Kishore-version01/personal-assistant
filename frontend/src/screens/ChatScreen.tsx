@@ -17,6 +17,7 @@ import { privacyPolicyService } from '../services/privacyPolicy';
 import { proposalService } from '../services/proposalService';
 import { proposalExecutionService } from '../services/proposalExecutionService';
 import { ProposalCard } from '../components/ProposalCard';
+import { MarkdownText } from '../components/MarkdownText';
 
 interface ChatScreenProps {
   onOpenSettings: () => void;
@@ -134,6 +135,16 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     } finally {
       setIsProcessing(false);
       isSubmittingRef.current = false;
+    }
+  };
+
+  // Handle keyboard events (Enter to send, Shift+Enter for new line on web)
+  const handleKeyDown = (e: any) => {
+    if (Platform.OS === 'web') {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        handleSend();
+      }
     }
   };
 
@@ -257,7 +268,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     <SafeAreaView style={styles.safeArea}>
       <KeyboardAvoidingView
         style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         {/* Header Bar */}
         <View style={styles.header}>
@@ -314,8 +325,11 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
             ref={flatListRef}
             data={messages}
             keyExtractor={(item) => item.id}
+            style={styles.messageListContainer}
             contentContainerStyle={styles.messageList}
-            onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
             ListEmptyComponent={
               <View style={styles.emptyState}>
                 <Text style={styles.emptyStateTitle}>Welcome to your local AI Assistant</Text>
@@ -356,14 +370,14 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                       isUser ? styles.bubbleUser : styles.bubbleAssistant,
                     ]}
                   >
-                    <Text
-                      style={[
+                    <MarkdownText
+                      content={item.content}
+                      isUser={isUser}
+                      baseStyle={[
                         styles.bubbleText,
                         isUser ? styles.bubbleTextUser : styles.bubbleTextAssistant,
                       ]}
-                    >
-                      {item.content}
-                    </Text>
+                    />
 
                     {!isUser && badge && (
                       <View style={[styles.routeBadge, { backgroundColor: badge.bg }]}>
@@ -421,6 +435,16 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
             editable={!isProcessing}
             multiline
             maxLength={1000}
+            onKeyPress={(e) => {
+              if (Platform.OS === 'web') {
+                const ne = e.nativeEvent as any;
+                if (ne?.key === 'Enter' && !ne?.shiftKey) {
+                  e.preventDefault?.();
+                  handleSend();
+                }
+              }
+            }}
+            {...(Platform.OS === 'web' ? { onKeyDown: handleKeyDown } : {})}
           />
           <TouchableOpacity
             style={[
@@ -528,9 +552,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#64748B',
   },
+  messageListContainer: {
+    flex: 1,
+  },
   messageList: {
     paddingHorizontal: 16,
     paddingVertical: 12,
+    flexGrow: 1,
   },
   emptyState: {
     alignItems: 'center',
@@ -572,7 +600,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   bubble: {
-    maxWidth: '82%',
+    maxWidth: Platform.OS === 'web' ? '88%' : '82%',
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 16,

@@ -21,6 +21,15 @@ function getValidateCloudUrl(): typeof import('./connection').validateCloudUrl |
   }
 }
 
+function getIdentityModule(): typeof import('./identityService') | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('./identityService');
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Explicit states representing push notification readiness.
  */
@@ -46,6 +55,8 @@ export interface DeviceRegistrationPayload {
   device_id: string;
   push_token: string;
   platform: DevicePlatform;
+  device_name?: string;
+  public_key?: string;
 }
 
 export interface DeviceRegistrationResponse {
@@ -71,6 +82,8 @@ export interface SyncDeviceTokenOptions {
   deviceId?: string | null;
   pushToken?: string | null;
   platform?: DevicePlatform;
+  deviceName?: string | null;
+  publicKey?: string | null;
   timeoutMs?: number;
   customFetch?: typeof fetch;
   notifyOnError?: boolean;
@@ -729,14 +742,38 @@ export class NotificationService {
       apiKey = storedKey?.value?.trim() ?? undefined;
     }
 
-    // 5. Resolve Device ID & Platform
+    // 5. Resolve Device ID, Platform & Identity metadata
     const deviceId = await getOrGenerateDeviceId(options.deviceId);
     const platform = resolvePlatform(options.platform);
+
+    let deviceName = options.deviceName?.trim();
+    let publicKey = options.publicKey?.trim();
+
+    if (!deviceName || !publicKey) {
+      try {
+        const identityMod = getIdentityModule();
+        if (identityMod) {
+          const identity = await identityMod.getDeviceIdentity();
+          if (identity) {
+            if (!deviceName && identity.deviceName) {
+              deviceName = identity.deviceName;
+            }
+            if (!publicKey && identity.publicKey) {
+              publicKey = identity.publicKey;
+            }
+          }
+        }
+      } catch {
+        // Safe degradation: non-blocking if identity lookup fails
+      }
+    }
 
     const payload: DeviceRegistrationPayload = {
       device_id: deviceId,
       push_token: pushToken,
       platform,
+      ...(deviceName ? { device_name: deviceName } : {}),
+      ...(publicKey ? { public_key: publicKey } : {}),
     };
 
     const endpoint = `${normalizedUrl}/api/v1/devices/register`;

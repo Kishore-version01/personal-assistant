@@ -1,5 +1,7 @@
+import { Platform } from 'react-native';
 import { ISQLiteDatabase } from './types';
 import { runMigrations, CURRENT_SCHEMA_VERSION } from './schema';
+import { InMemorySQLiteDatabase } from './inMemoryDatabase';
 
 export const DEFAULT_DATABASE_NAME = 'personal_assistant.db';
 
@@ -24,6 +26,11 @@ export function generateId(): string {
  * Uses lazy dynamic import to prevent native binary load crashes during testing in Node.
  */
 async function defaultExpoSQLiteProvider(databaseName: string): Promise<ISQLiteDatabase> {
+  // Web Fallback: wa-sqlite in expo-sqlite web worker requires wasm asset bundling which is often
+  // unavailable in web preview mode. Fall back to in-memory database on web for seamless execution.
+  if (Platform.OS === 'web') {
+    return new InMemorySQLiteDatabase();
+  }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const SQLite = require('expo-sqlite');
   if (typeof SQLite.openDatabaseAsync !== 'function') {

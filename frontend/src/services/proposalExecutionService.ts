@@ -250,8 +250,9 @@ export class ProposalExecutionService {
         }
 
         // Cloud failure / offline: Log diagnostic details without sensitive credentials
+        const sanitizedErrorType = commitResult?.outcome ?? (cloudError ? 'CloudCommitError' : 'UnknownError');
         console.error(
-          `[ProposalExecutionService] Cloud commit failed, falling back to local scheduler. Operation: commitPlan, Timestamp: ${new Date().toISOString()}, ErrorType: ${cloudError || 'UnknownError'}`
+          `[ProposalExecutionService] Cloud commit failed, falling back to local scheduler. Operation: commitPlan, Timestamp: ${new Date().toISOString()}, ErrorType: ${sanitizedErrorType}`
         );
 
         // Automatic Graceful Local Fallback
