@@ -40,6 +40,7 @@ import {
   DeviceIdentity,
 } from '../services/identityService';
 import { pairingService, LinkedDevice } from '../services/pairingService';
+import { calendarService, CalendarPermissionStatus } from '../services/calendarService';
 
 interface SettingsScreenProps {
   onBack: () => void;
@@ -97,6 +98,13 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
   const [strictPrivacyMode, setStrictPrivacyMode] = useState(true);
   const [isTogglingPrivacy, setIsTogglingPrivacy] = useState(false);
 
+  // --- Section E: Device Calendar State ---
+  const [calendarPermStatus, setCalendarPermStatus] =
+    useState<CalendarPermissionStatus>('undetermined');
+  const [calendarSyncEnabled, setCalendarSyncEnabled] = useState(false);
+  const [calendarExportEnabled, setCalendarExportEnabled] = useState(false);
+  const [isRequestingCalendarPerm, setIsRequestingCalendarPerm] = useState(false);
+
   // General feedback
   const [statusMessage, setStatusMessage] = useState<{ text: string; isError?: boolean } | null>(
     null
@@ -147,6 +155,18 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
     // 4. Load Strict Privacy Mode setting (defaults to ON)
     const isStrict = await privacyPolicyService.isStrictPrivacyModeEnabled();
     setStrictPrivacyMode(isStrict);
+
+    // 5. Load Device Calendar permission & preferences
+    try {
+      const calPerm = await calendarService.getPermissionStatus();
+      setCalendarPermStatus(calPerm.status);
+    } catch {
+      setCalendarPermStatus('unavailable');
+    }
+    const calSync = await AppConfigStore.getItem(CONFIG_KEYS.CALENDAR_SYNC_ENABLED);
+    setCalendarSyncEnabled(calSync === 'true');
+    const calExport = await AppConfigStore.getItem(CONFIG_KEYS.CALENDAR_EXPORT_ENABLED);
+    setCalendarExportEnabled(calExport === 'true');
   }, []);
 
   useEffect(() => {
@@ -1011,6 +1031,146 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
             <Text style={styles.disclosureText}>
               🔒 Storage Security Disclosure: The local SQLite database is stored in this app's private sandbox on your device. Application-level database encryption at rest has not been implemented.
             </Text>
+          </View>
+        </View>
+
+        {/* SECTION E: Device Calendar Integration */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.sectionTitle}>5. Device Calendar Integration</Text>
+            <View
+              style={[
+                styles.badge,
+                {
+                  backgroundColor:
+                    calendarPermStatus === 'granted'
+                      ? '#DCFCE7'
+                      : calendarPermStatus === 'unavailable'
+                      ? '#F1F5F9'
+                      : '#FEF3C7',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.badgeText,
+                  {
+                    color:
+                      calendarPermStatus === 'granted'
+                        ? '#15803D'
+                        : calendarPermStatus === 'unavailable'
+                        ? '#64748B'
+                        : '#D97706',
+                  },
+                ]}
+              >
+                {calendarPermStatus.toUpperCase()}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={styles.cardDescription}>
+            Read device calendar busy slots locally to avoid scheduling conflicts, and optionally export approved study sessions. Calendar event details never leave your device.
+          </Text>
+
+          {Platform.OS === 'web' ? (
+            <View style={styles.infoCallout}>
+              <Text style={styles.infoCalloutTitle}>Unavailable on Web</Text>
+              <Text style={styles.infoCalloutBody}>
+                Native device calendar access is only available on iOS and Android builds.
+              </Text>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={[styles.secondaryButton, isRequestingCalendarPerm && styles.buttonDisabled]}
+              onPress={async () => {
+                setIsRequestingCalendarPerm(true);
+                try {
+                  const res = await calendarService.requestPermission();
+                  setCalendarPermStatus(res.status);
+                  setStatusMessage({
+                    text:
+                      res.status === 'granted'
+                        ? 'Calendar access granted.'
+                        : `Calendar permission status: ${res.status}`,
+                    isError: res.status === 'denied',
+                  });
+                } finally {
+                  setIsRequestingCalendarPerm(false);
+                }
+              }}
+              disabled={isRequestingCalendarPerm}
+            >
+              {isRequestingCalendarPerm ? (
+                <ActivityIndicator color="#475569" size="small" />
+              ) : (
+                <Text style={styles.secondaryButtonText}>
+                  {calendarPermStatus === 'granted'
+                    ? 'Calendar Access Granted'
+                    : 'Grant Calendar Access'}
+                </Text>
+              )}
+            </TouchableOpacity>
+          )}
+
+          <View style={[styles.buttonRow, { marginTop: 10 }]}>
+            <TouchableOpacity
+              style={[
+                styles.secondaryButton,
+                calendarSyncEnabled && { borderColor: '#2563EB', backgroundColor: '#EFF6FF' },
+              ]}
+              onPress={async () => {
+                const nextVal = !calendarSyncEnabled;
+                await AppConfigStore.setItem(CONFIG_KEYS.CALENDAR_SYNC_ENABLED, String(nextVal));
+                setCalendarSyncEnabled(nextVal);
+                setStatusMessage({
+                  text: nextVal
+                    ? 'Avoid Calendar Conflicts enabled.'
+                    : 'Avoid Calendar Conflicts disabled.',
+                });
+              }}
+            >
+              <Text
+                style={[
+                  styles.secondaryButtonText,
+                  calendarSyncEnabled && { color: '#1D4ED8' },
+                ]}
+              >
+                {calendarSyncEnabled
+                  ? '✓ Avoid Calendar Conflicts: ON'
+                  : 'Avoid Calendar Conflicts: OFF'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={[styles.buttonRow, { marginTop: 8 }]}>
+            <TouchableOpacity
+              style={[
+                styles.secondaryButton,
+                calendarExportEnabled && { borderColor: '#2563EB', backgroundColor: '#EFF6FF' },
+              ]}
+              onPress={async () => {
+                const nextVal = !calendarExportEnabled;
+                await AppConfigStore.setItem(CONFIG_KEYS.CALENDAR_EXPORT_ENABLED, String(nextVal));
+                setCalendarExportEnabled(nextVal);
+                setStatusMessage({
+                  text: nextVal
+                    ? 'Auto-Export Approved Sessions enabled.'
+                    : 'Auto-Export Approved Sessions disabled.',
+                });
+              }}
+            >
+              <Text
+                style={[
+                  styles.secondaryButtonText,
+                  calendarExportEnabled && { color: '#1D4ED8' },
+                ]}
+              >
+                {calendarExportEnabled
+                  ? '✓ Auto-Export Approved Sessions: ON'
+                  : 'Auto-Export Approved Sessions: OFF'}
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
       </ScrollView>

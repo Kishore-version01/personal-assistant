@@ -11,7 +11,11 @@ import { LocalProposal, DeliveryMethod, ProposedActionItem } from '../db/types';
 
 export interface ProposalCardProps {
   proposal: LocalProposal;
-  onApprove: (proposalId: string, version: number) => Promise<void>;
+  onApprove: (
+    proposalId: string,
+    version: number,
+    options?: { exportToCalendar?: boolean }
+  ) => Promise<void>;
   onReject: (proposalId: string, version: number) => Promise<void>;
   onEdit?: (
     proposalId: string,
@@ -25,6 +29,7 @@ export interface ProposalCardProps {
   onRetry?: (proposalId: string) => Promise<void>;
   isProcessing?: boolean;
   initialEditing?: boolean;
+  calendarExportDefault?: boolean;
 }
 
 export function ProposalCard({
@@ -35,6 +40,7 @@ export function ProposalCard({
   onRetry,
   isProcessing = false,
   initialEditing = false,
+  calendarExportDefault,
 }: ProposalCardProps) {
   const [isEditing, setIsEditing] = useState(initialEditing);
   const [editTitle, setEditTitle] = useState(proposal.title.replace(/^Reminder:\s*/i, ''));
@@ -44,6 +50,13 @@ export function ProposalCard({
   );
   const [cardBusy, setCardBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [exportToCalendar, setExportToCalendar] = useState<boolean>(Boolean(calendarExportDefault));
+  const [exportTouched, setExportTouched] = useState(false);
+
+  useEffect(() => {
+    setExportToCalendar(Boolean(calendarExportDefault));
+    setExportTouched(false);
+  }, [calendarExportDefault]);
 
   useEffect(() => {
     setEditTitle(proposal.title.replace(/^Reminder:\s*/i, ''));
@@ -76,12 +89,32 @@ export function ProposalCard({
       })()
     : null;
 
+  const hasSchedulableSession =
+    proposal.proposal_type === 'schedule' ||
+    actions.some((a) => a.action_type === 'create_scheduled_session');
+
+  let exportedCalendarCount = 0;
+  if (proposal.status === 'executed' && proposal.execution_result) {
+    try {
+      const parsedResult = JSON.parse(proposal.execution_result);
+      if (Array.isArray(parsedResult?.exportedCalendarEventIds)) {
+        exportedCalendarCount = parsedResult.exportedCalendarEventIds.length;
+      }
+    } catch {
+      // Ignore non-JSON execution_result
+    }
+  }
+
   const handleApprove = async () => {
     if (cardBusy || isProcessing) return;
     setCardBusy(true);
     setLocalError(null);
     try {
-      await onApprove(proposal.id, proposal.version);
+      if (hasSchedulableSession && (exportTouched || calendarExportDefault !== undefined)) {
+        await onApprove(proposal.id, proposal.version, { exportToCalendar });
+      } else {
+        await onApprove(proposal.id, proposal.version);
+      }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -421,6 +454,42 @@ export function ProposalCard({
               <Text style={styles.cancelBtnText}>Cancel</Text>
             </TouchableOpacity>
           </View>
+        </View>
+      )}
+
+      {/* Calendar Export Opt-in Toggle for Pending Schedule Proposals */}
+      {isPending && hasSchedulableSession && !isEditing && (
+        <TouchableOpacity
+          testID="proposal-calendar-export-toggle"
+          style={[
+            styles.calendarExportPill,
+            exportToCalendar && styles.calendarExportPillActive,
+          ]}
+          onPress={() => {
+            setExportToCalendar((prev) => !prev);
+            setExportTouched(true);
+          }}
+          disabled={cardBusy || isProcessing}
+        >
+          <Text
+            style={[
+              styles.calendarExportText,
+              exportToCalendar && styles.calendarExportTextActive,
+            ]}
+          >
+            {exportToCalendar
+              ? '📅 Export to device calendar: ON'
+              : '📅 Export to device calendar: OFF'}
+          </Text>
+        </TouchableOpacity>
+      )}
+
+      {/* Exported to Device Calendar Badge */}
+      {proposal.status === 'executed' && exportedCalendarCount > 0 && (
+        <View style={styles.exportedCalendarBadge} testID="proposal-calendar-exported-badge">
+          <Text style={styles.exportedCalendarBadgeText}>
+            📅 Exported to device calendar
+          </Text>
         </View>
       )}
 
@@ -930,5 +999,42 @@ const styles = StyleSheet.create({
     color: '#475569',
     fontSize: 12,
     fontWeight: '600',
+  },
+  calendarExportPill: {
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    alignSelf: 'flex-start',
+  },
+  calendarExportPillActive: {
+    borderColor: '#2563EB',
+    backgroundColor: '#EFF6FF',
+  },
+  calendarExportText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  calendarExportTextActive: {
+    color: '#1D4ED8',
+  },
+  exportedCalendarBadge: {
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    alignSelf: 'flex-start',
+  },
+  exportedCalendarBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#047857',
   },
 });

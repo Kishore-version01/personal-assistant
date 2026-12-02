@@ -1,3 +1,8 @@
+import React from 'react';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { renderToStaticMarkup } = require('react-dom/server') as {
+  renderToStaticMarkup: (element: React.ReactElement) => string;
+};
 import {
   CalendarService,
   ExpoCalendarAdapter,
@@ -9,6 +14,8 @@ import {
 } from '../services/scheduling/occupancy';
 import { planSchedule } from '../services/scheduling/planSchedule';
 import { ProposalExecutionService } from '../services/proposalExecutionService';
+import { AppConfigStore, CONFIG_KEYS } from '../config/storage';
+import { ProposalCard } from '../components/ProposalCard';
 
 let mockPlatformOS = 'ios';
 
@@ -20,6 +27,14 @@ jest.mock('react-native', () => ({
     select: jest.fn((obj: Record<string, unknown>) => obj[mockPlatformOS]),
   },
   AppState: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+  StyleSheet: { create: (styles: Record<string, unknown>) => styles },
+  View: ({ testID: _t, ...props }: Record<string, unknown>) => React.createElement('div', props),
+  Text: ({ testID: _t, ...props }: Record<string, unknown>) => React.createElement('span', props),
+  TouchableOpacity: ({ testID: _t, ...props }: Record<string, unknown>) =>
+    React.createElement('button', props),
+  TextInput: ({ testID: _t, ...props }: Record<string, unknown>) =>
+    React.createElement('input', props),
+  ActivityIndicator: () => React.createElement('span', null, 'loading'),
 }));
 
 jest.mock('expo', () => ({
@@ -41,19 +56,21 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: jest.fn(async () => undefined),
 }));
 
-const mockAsyncStore: Record<string, string> = {};
-jest.mock('@react-native-async-storage/async-storage', () => ({
-  __esModule: true,
-  default: {
-    getItem: jest.fn(async (key: string) => mockAsyncStore[key] ?? null),
-    setItem: jest.fn(async (key: string, val: string) => {
-      mockAsyncStore[key] = val;
-    }),
-    removeItem: jest.fn(async (key: string) => {
-      delete mockAsyncStore[key];
-    }),
-  },
-}));
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const store: Record<string, string> = {};
+  return {
+    __esModule: true,
+    default: {
+      getItem: async (key: string) => (key in store ? store[key] : null),
+      setItem: async (key: string, val: string) => {
+        store[key] = val;
+      },
+      removeItem: async (key: string) => {
+        delete store[key];
+      },
+    },
+  };
+});
 
 jest.mock('expo-notifications', () => ({
   setNotificationHandler: jest.fn(),
@@ -610,6 +627,70 @@ describe('CalendarService (Phase 5.1)', () => {
         exportToCalendar: true,
       });
       expect(res2.success).toBe(true);
+    });
+  });
+
+  describe('Settings config & ProposalCard calendar UI (Task 5)', () => {
+    it('persists CALENDAR_SYNC_ENABLED and CALENDAR_EXPORT_ENABLED via AppConfigStore', async () => {
+      await AppConfigStore.setItem(CONFIG_KEYS.CALENDAR_SYNC_ENABLED, 'true');
+      await AppConfigStore.setItem(CONFIG_KEYS.CALENDAR_EXPORT_ENABLED, 'false');
+
+      expect(await AppConfigStore.getItem(CONFIG_KEYS.CALENDAR_SYNC_ENABLED)).toBe('true');
+      expect(await AppConfigStore.getItem(CONFIG_KEYS.CALENDAR_EXPORT_ENABLED)).toBe('false');
+    });
+
+    it('renders export toggle on pending schedule ProposalCard and exported badge on executed ProposalCard', () => {
+      const onApprove = jest.fn(async (_id: string, _ver: number, _opts?: { exportToCalendar?: boolean }) => {});
+      const onReject = jest.fn(async () => {});
+
+      const pendingProposal: any = {
+        id: 'prop-ui-1',
+        title: 'Study Plan',
+        description: 'Focus block',
+        proposal_type: 'schedule',
+        status: 'pending_approval',
+        version: 1,
+        delivery_method: 'local',
+        feasibility_status: 'feasible',
+        proposed_actions: JSON.stringify([
+          {
+            id: 'act-1',
+            action_type: 'create_scheduled_session',
+            title: 'Math',
+            scheduled_at: '2026-12-03T14:00:00Z',
+            duration_mins: 60,
+          },
+        ]),
+      };
+
+      const pendingHtml = renderToStaticMarkup(
+        React.createElement(ProposalCard, {
+          proposal: pendingProposal,
+          onApprove,
+          onReject,
+          calendarExportDefault: true,
+        })
+      );
+      expect(pendingHtml).toContain('Export to device calendar');
+
+      const executedProposal: any = {
+        ...pendingProposal,
+        status: 'executed',
+        execution_status: 'success',
+        execution_result: JSON.stringify({
+          outcome: 'local_success',
+          exportedCalendarEventIds: ['cal-evt-999'],
+        }),
+      };
+
+      const executedHtml = renderToStaticMarkup(
+        React.createElement(ProposalCard, {
+          proposal: executedProposal,
+          onApprove,
+          onReject,
+        })
+      );
+      expect(executedHtml).toContain('Exported to device calendar');
     });
   });
 });
