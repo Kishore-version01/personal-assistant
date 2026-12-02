@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
 
 from cloud.api.routes.planning import router as planning_router
 from cloud.api.routes.devices import router as devices_router
@@ -23,6 +24,7 @@ logger = logging.getLogger("cloud.api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifecycle manager: starts background schedulers on startup and stops on shutdown."""
+    cloud_settings.validate_production_config()
     reminder_scheduler = None
     session_scheduler = None
     if cloud_settings.ENABLE_SCHEDULER and cloud_settings.ENVIRONMENT != "test":
@@ -62,6 +64,14 @@ app = FastAPI(
     description="Always-on backend providing scheduling, Supabase persistence, and notification dispatch.",
     version="0.1.0",
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cloud_settings.CORS_ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 # Register routers

@@ -146,22 +146,23 @@
 
 ---
 
-## Phase 5: Native Integrations, Multi-Device Sync & Production Hardening (Next Milestones)
+## Phase 5: Native Integrations, Multi-Device Sync & Production Hardening (Completed)
 
-### Phase 5.1: Native Calendar Integration (Expo Calendar)
-- [ ] Read-only device calendar event access (`expo-calendar`) for conflict detection
-- [ ] Feasibility validator checks against existing calendar busy slots before proposing study plans
-- [ ] Export approved study sessions to device calendar upon user request
+### Phase 5.1: Native Calendar Integration (Expo Calendar) (Completed)
+- [x] Read-only device calendar event access (`expo-calendar`) for conflict detection (`frontend/src/services/calendarService.ts`, `occupancy.ts`, `planSchedule.ts`)
+- [x] Feasibility validator checks against existing calendar busy slots before proposing study plans
+- [x] Idempotent export of approved study sessions to device calendar upon user request (`ProposalExecutionService`, `ProposalCard.tsx`, `SettingsScreen.tsx`)
 
-### Phase 5.2: End-to-End Encrypted Cross-Device Data Sync
-- [ ] Encrypted sync payload exchange between linked companion devices and primary mobile phone
-- [ ] Asymmetric Ed25519 / X25519 session encryption for real-time memory and conversation replication
-- [ ] Instant remote device revocation and local state purge
+### Phase 5.2: End-to-End Encrypted Cross-Device Data Sync (Completed)
+- [x] Encrypted sync payload exchange between linked companion devices and primary mobile phone (`cloud/api/routes/sync.py`, `syncService.ts`)
+- [x] Asymmetric Ed25519 / X25519 session encryption for real-time memory, conversation, reminder, and proposal replication (`syncCryptoService.ts`, LWW SQLite repositories)
+- [x] Instant remote device revocation (`403`) and local state purge
 
-### Phase 5.3: Voice Input & Audio Transcription
-- [ ] On-device speech recognition / Whisper integration for voice queries
-- [ ] Local TTS audio synthesis for spoken reminder playback
+### Phase 5.3: Voice Input & Audio Transcription (Completed)
+- [x] On-device speech recognition (`expo-speech-recognition` / Web Speech API) with Strict Privacy Mode enforcement (`voiceService.ts`)
+- [x] Local TTS audio synthesis (`expo-speech`) for spoken assistant responses and interruptions (`ttsService.ts`, `ChatScreen.tsx`, `SettingsScreen.tsx`)
 
-### Phase 5.4: Production Build & Deployment Pipeline
-- [ ] Expo EAS configuration for Android APK/AAB and iOS build pipelines
-- [ ] Docker containerization and production deployment configuration for Railway cloud relay
+### Phase 5.4: Production Build & Deployment Pipeline (Completed)
+- [x] Expo EAS configuration (`frontend/eas.json`) for Android APK/AAB and iOS build pipelines, plus static web export (`frontend/app.json`, `frontend/package.json`)
+- [x] Multi-stage non-root Docker containerization (`cloud/Dockerfile`, `docker-compose.yml`, `.dockerignore`) and PaaS deployment manifests (`railway.toml`, `Procfile`)
+- [x] Fail-closed production config validation and CORS middleware (`cloud/config/settings.py`, `cloud/api/app.py`, `cloud/scheduler/worker.py`)

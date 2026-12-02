@@ -213,3 +213,43 @@ def get_session_scheduler_worker() -> SessionSchedulerWorker:
         _session_scheduler_instance = SessionSchedulerWorker()
     return _session_scheduler_instance
 
+
+async def run_worker(stop_event: asyncio.Event | None = None) -> None:
+    """Validate production config, start both scheduler workers, and wait until stop_event is set."""
+    import signal
+
+    cloud_settings.validate_production_config()
+
+    owns_stop_event = stop_event is None
+    if stop_event is None:
+        stop_event = asyncio.Event()
+
+    if owns_stop_event:
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, stop_event.set)
+            except NotImplementedError:
+                signal.signal(sig, lambda *_args: loop.call_soon_threadsafe(stop_event.set))
+
+    reminder_worker = get_scheduler_worker()
+    session_worker = get_session_scheduler_worker()
+    reminder_worker.start()
+    session_worker.start()
+    try:
+        await stop_event.wait()
+    finally:
+        reminder_worker.stop()
+        session_worker.stop()
+
+
+def main() -> None:
+    """CLI entrypoint for `python -m cloud.scheduler.worker`."""
+    logging.basicConfig(level=cloud_settings.LOG_LEVEL)
+    asyncio.run(run_worker())
+
+
+if __name__ == "__main__":
+    main()
+
+

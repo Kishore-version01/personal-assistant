@@ -1,0 +1,25 @@
+services:
+  cloud-api:
+    build:
+      context: .
+      dockerfile: cloud/Dockerfile
+    image: pa-cloud:latest
+    env_file: .env
+    environment:
+      ENABLE_SCHEDULER: "false"
+      CLOUD_API_HOST: "0.0.0.0"
+      CLOUD_API_PORT: "8000"
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  cloud-worker:
+    image: pa-cloud:latest
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    env_file: .env
+    command: ["python", "-m", "cloud.scheduler.worker"]
+    healthcheck:
+      disable: true
+    restart: unless-stopped
