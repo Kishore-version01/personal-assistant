@@ -8,6 +8,7 @@ import {
   OccupancySources,
 } from '../services/scheduling/occupancy';
 import { planSchedule } from '../services/scheduling/planSchedule';
+import { ProposalExecutionService } from '../services/proposalExecutionService';
 
 let mockPlatformOS = 'ios';
 
@@ -32,6 +33,44 @@ jest.mock('expo-device', () => ({
 jest.mock('expo-constants', () => ({
   default: { executionEnvironment: 'bare' },
   ExecutionEnvironment: { Bare: 'bare', Standalone: 'standalone', StoreClient: 'storeClient' },
+}));
+
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => undefined),
+  deleteItemAsync: jest.fn(async () => undefined),
+}));
+
+const mockAsyncStore: Record<string, string> = {};
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async (key: string) => mockAsyncStore[key] ?? null),
+    setItem: jest.fn(async (key: string, val: string) => {
+      mockAsyncStore[key] = val;
+    }),
+    removeItem: jest.fn(async (key: string) => {
+      delete mockAsyncStore[key];
+    }),
+  },
+}));
+
+jest.mock('expo-notifications', () => ({
+  setNotificationHandler: jest.fn(),
+  getPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
+  requestPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
+  scheduleNotificationAsync: jest.fn(async () => 'notif-id'),
+  cancelScheduledNotificationAsync: jest.fn(async () => undefined),
+  AndroidImportance: { MAX: 5 },
+  PermissionStatus: { GRANTED: 'granted', DENIED: 'denied', UNDETERMINED: 'undetermined' },
+}));
+
+jest.mock('expo-sqlite', () => ({
+  openDatabaseAsync: jest.fn(),
+}));
+
+jest.mock('expo-crypto', () => ({
+  randomUUID: jest.fn(() => 'mock-uuid-1'),
 }));
 
 function createMockAdapter(
@@ -383,6 +422,194 @@ describe('CalendarService (Phase 5.1)', () => {
         const overlaps = sessionStart < blockEnd && sessionEnd > blockStart;
         expect(overlaps).toBe(false);
       }
+    });
+  });
+
+  describe('Calendar export & duplicate prevention (Task 4)', () => {
+    it('exports a session with [pa_action_id:<actionId>] in notes on the primary writable calendar', async () => {
+      const startMs = Date.UTC(2026, 11, 3, 14, 0);
+      const createEventAsync = jest.fn(async () => 'cal-evt-new');
+      const adapter = createMockAdapter({
+        getCalendarsAsync: jest.fn(async () => [
+          { id: 'ro-cal', allowsModifications: false, isPrimary: false, title: 'Holidays' },
+          { id: 'rw-cal', allowsModifications: true, isPrimary: true, title: 'Personal' },
+        ]),
+        getEventsAsync: jest.fn(async () => []),
+        createEventAsync,
+      });
+
+      const service = new CalendarService(adapter);
+      const res = await service.exportSession({
+        actionId: 'act-123',
+        title: 'Algorithms Study',
+        startMs,
+        durationMins: 60,
+        notes: 'Chapter 4',
+      });
+
+      expect(res).toEqual({
+        exported: true,
+        eventId: 'cal-evt-new',
+        deduplicated: false,
+      });
+      expect(createEventAsync).toHaveBeenCalledTimes(1);
+      expect(createEventAsync).toHaveBeenCalledWith(
+        'rw-cal',
+        expect.objectContaining({
+          title: 'Algorithms Study',
+          startDate: new Date(startMs),
+          endDate: new Date(startMs + 60 * 60_000),
+          notes: expect.stringContaining('[pa_action_id:act-123]'),
+        })
+      );
+    });
+
+    it('prevents duplicate exports when an event with matching [pa_action_id:<actionId>] already exists', async () => {
+      const startMs = Date.UTC(2026, 11, 3, 14, 0);
+      const createEventAsync = jest.fn(async () => 'should-not-be-called');
+      const adapter = createMockAdapter({
+        getEventsAsync: jest.fn(async () => [
+          {
+            id: 'existing-evt-99',
+            title: 'Algorithms Study',
+            startDate: new Date(startMs),
+            endDate: new Date(startMs + 60 * 60_000),
+            notes: 'Chapter 4\n[pa_action_id:act-123]',
+          },
+        ]),
+        createEventAsync,
+      });
+
+      const service = new CalendarService(adapter);
+      const res = await service.exportSession({
+        actionId: 'act-123',
+        title: 'Algorithms Study',
+        startMs,
+        durationMins: 60,
+      });
+
+      expect(res).toEqual({
+        exported: true,
+        eventId: 'existing-evt-99',
+        deduplicated: true,
+      });
+      expect(createEventAsync).not.toHaveBeenCalled();
+    });
+
+    it('returns clean failure reasons on web or permission_denied in exportSession', async () => {
+      const startMs = Date.UTC(2026, 11, 3, 14, 0);
+
+      mockPlatformOS = 'web';
+      const webService = new CalendarService(createMockAdapter());
+      expect(
+        await webService.exportSession({
+          actionId: 'act-1',
+          title: 'Study',
+          startMs,
+          durationMins: 30,
+        })
+      ).toEqual({ exported: false, reason: 'unavailable_on_web' });
+
+      mockPlatformOS = 'ios';
+      const deniedService = new CalendarService(
+        createMockAdapter({
+          getCalendarPermissionsAsync: jest.fn(async () => ({
+            status: 'denied',
+            canAskAgain: false,
+          })),
+        })
+      );
+      expect(
+        await deniedService.exportSession({
+          actionId: 'act-1',
+          title: 'Study',
+          startMs,
+          durationMins: 30,
+        })
+      ).toEqual({ exported: false, reason: 'permission_denied' });
+    });
+
+    it('ProposalExecutionService exports create_scheduled_session when enabled and stays non-blocking on failure', async () => {
+      const proposedActions = [
+        {
+          id: 'act-sched-1',
+          action_type: 'create_scheduled_session',
+          title: 'Physics Review',
+          scheduled_at: '2026-12-03T14:00:00Z',
+          duration_mins: 45,
+        },
+      ];
+
+      const baseProposal: any = {
+        id: 'prop-cal-1',
+        title: 'Study Plan',
+        proposal_type: 'schedule',
+        status: 'pending_approval',
+        version: 1,
+        delivery_method: 'local',
+        proposed_actions: JSON.stringify(proposedActions),
+      };
+
+      const makeMockRepo = () => ({
+        getById: jest.fn(async () => ({ ...baseProposal })),
+        transitionStatus: jest.fn(async (_id, _from, to, _ver, updates) => ({
+          ...baseProposal,
+          status: to,
+          ...updates,
+        })),
+      });
+
+      const mockReminderRepo: any = {
+        getById: jest.fn(async () => null),
+        create: jest.fn(async (input: any) => ({ ...input })),
+      };
+      const mockScheduler: any = {
+        schedule: jest.fn(async () => ({ success: true, notificationId: 'notif-1' })),
+      };
+      const mockCloudClient: any = {};
+
+      // 1. Successful export attaches exportedCalendarEventIds
+      const mockCalSvcSuccess = {
+        exportSession: jest.fn(async () => ({
+          exported: true,
+          eventId: 'cal-evt-101',
+          deduplicated: false,
+        })),
+      };
+      const execService1 = new ProposalExecutionService(
+        makeMockRepo() as any,
+        mockReminderRepo,
+        mockScheduler,
+        mockCloudClient,
+        mockCalSvcSuccess
+      );
+
+      const res1 = await execService1.approveAndExecute('prop-cal-1', 1, undefined, {
+        exportToCalendar: true,
+      });
+      expect(res1.success).toBe(true);
+      expect(mockCalSvcSuccess.exportSession).toHaveBeenCalledTimes(1);
+      const parsedResult1 = JSON.parse(res1.proposal.execution_result || '{}');
+      expect(parsedResult1.exportedCalendarEventIds).toEqual(['cal-evt-101']);
+
+      // 2. Permission denied / throwing export does NOT fail proposal execution
+      const mockCalSvcFail = {
+        exportSession: jest.fn(async () => {
+          throw new Error('Calendar exploded');
+        }),
+      };
+      const execService2 = new ProposalExecutionService(
+        makeMockRepo() as any,
+        mockReminderRepo,
+        mockScheduler,
+        mockCloudClient,
+        mockCalSvcFail
+      );
+
+      const res2 = await execService2.approveAndExecute('prop-cal-1', 1, undefined, {
+        exportToCalendar: true,
+      });
+      expect(res2.success).toBe(true);
     });
   });
 });

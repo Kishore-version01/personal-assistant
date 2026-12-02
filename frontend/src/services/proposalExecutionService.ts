@@ -6,8 +6,9 @@ import {
 } from '../db';
 import { LocalNotificationScheduler, localNotificationScheduler } from './localScheduler';
 import { CloudCommitClient } from './cloudCommitClient';
-import { SecureCredentialStore, STORAGE_KEYS } from '../config/storage';
+import { AppConfigStore, CONFIG_KEYS, SecureCredentialStore, STORAGE_KEYS } from '../config/storage';
 import { notificationService } from './notifications';
+import { CalendarService, calendarService } from './calendarService';
 
 // Ensure prototype methods exist for standard clients
 if (typeof (CloudCommitClient.prototype as any).commitPlan !== 'function') {
@@ -47,6 +48,10 @@ if (typeof (LocalNotificationScheduler.prototype as any).schedule !== 'function'
 export const cloudCommitClient = new CloudCommitClient();
 export const localScheduler = localNotificationScheduler;
 
+export interface ProposalExecutionOptions {
+  exportToCalendar?: boolean;
+}
+
 export interface ProposalExecutionResult {
   success: boolean;
   proposal: LocalProposal;
@@ -73,7 +78,8 @@ export class ProposalExecutionService {
     private proposalRepo: ProposalRepository = new ProposalRepository(),
     private reminderRepo: ReminderRepository = new ReminderRepository(),
     private scheduler: LocalNotificationScheduler = localNotificationScheduler,
-    private cloudClient: CloudCommitClient = new CloudCommitClient()
+    private cloudClient: CloudCommitClient = new CloudCommitClient(),
+    private calendarSvc: Pick<CalendarService, 'exportSession'> = calendarService
   ) {}
 
   /**
@@ -93,7 +99,8 @@ export class ProposalExecutionService {
   async approveAndExecute(
     proposalId: string,
     expectedVersion: number,
-    clientOverride?: CloudCommitClient
+    clientOverride?: CloudCommitClient,
+    options?: ProposalExecutionOptions
   ): Promise<ProposalExecutionResult> {
     // 1. Concurrency lock
     if (this.executingLocks.has(proposalId)) {
@@ -218,6 +225,10 @@ export class ProposalExecutionService {
         }
 
         if (cloudSuccess) {
+          const exportedCalendarEventIds = await this.exportProposalActionsToCalendar(
+            executingProposal,
+            options
+          );
           const completedProposal = await this.proposalRepo.transitionStatus(
             proposalId,
             'executing',
@@ -230,6 +241,7 @@ export class ProposalExecutionService {
                 approval_id: commitResult?.approvalId ?? proposalId,
                 sessions_created: commitResult?.sessionsCreated ?? 1,
                 is_idempotent_replay: commitResult?.isIdempotentReplay ?? false,
+                ...(exportedCalendarEventIds.length > 0 ? { exportedCalendarEventIds } : {}),
                 delivery: commitResult?.delivery ?? {
                   serverPersisted: true,
                   notificationProviderAccepted: false,
@@ -256,14 +268,26 @@ export class ProposalExecutionService {
         );
 
         // Automatic Graceful Local Fallback
-        return await this.executeLocalActions(proposalId, expectedVersion, executingProposal, {
-          isFallback: true,
-          cloudError: cloudError || 'Cloud unavailable',
-        });
+        return await this.executeLocalActions(
+          proposalId,
+          expectedVersion,
+          executingProposal,
+          {
+            isFallback: true,
+            cloudError: cloudError || 'Cloud unavailable',
+          },
+          options
+        );
       }
 
       // 5. Local Execution Path
-      return await this.executeLocalActions(proposalId, expectedVersion, executingProposal);
+      return await this.executeLocalActions(
+        proposalId,
+        expectedVersion,
+        executingProposal,
+        undefined,
+        options
+      );
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
 
@@ -292,6 +316,54 @@ export class ProposalExecutionService {
     }
   }
 
+  private async exportProposalActionsToCalendar(
+    proposal: LocalProposal,
+    options?: ProposalExecutionOptions
+  ): Promise<string[]> {
+    try {
+      if (options?.exportToCalendar === false) {
+        return [];
+      }
+      if (options?.exportToCalendar === undefined) {
+        const enabled = await AppConfigStore.getItem(CONFIG_KEYS.CALENDAR_EXPORT_ENABLED);
+        if (enabled !== 'true') {
+          return [];
+        }
+      }
+
+      const actions: ProposedActionItem[] = JSON.parse(proposal.proposed_actions);
+      const exportedIds: string[] = [];
+
+      for (const action of actions) {
+        if (action.action_type !== 'create_scheduled_session') {
+          continue;
+        }
+        const startMs = Date.parse(action.scheduled_at);
+        const durationMins = action.duration_mins ?? 30;
+        if (!Number.isFinite(startMs) || durationMins <= 0) {
+          continue;
+        }
+        try {
+          const res = await this.calendarSvc.exportSession({
+            actionId: action.id,
+            title: action.title,
+            startMs,
+            durationMins,
+          });
+          if (res.exported && res.eventId) {
+            exportedIds.push(res.eventId);
+          }
+        } catch {
+          // Non-fatal: calendar export never fails proposal execution
+        }
+      }
+
+      return exportedIds;
+    } catch {
+      return [];
+    }
+  }
+
   /**
    * Helper to execute proposed actions locally via local notification scheduler.
    * Used for both direct local delivery and graceful local fallback when cloud fails.
@@ -300,7 +372,8 @@ export class ProposalExecutionService {
     proposalId: string,
     expectedVersion: number,
     executingProposal: LocalProposal,
-    fallbackContext?: { isFallback: boolean; cloudError?: string }
+    fallbackContext?: { isFallback: boolean; cloudError?: string },
+    options?: ProposalExecutionOptions
   ): Promise<ProposalExecutionResult> {
     const actions: ProposedActionItem[] = JSON.parse(executingProposal.proposed_actions);
     const executedReminderIds: string[] = [];
@@ -413,6 +486,12 @@ export class ProposalExecutionService {
       }
     }
 
+    // Optional non-blocking calendar export
+    const exportedCalendarEventIds = await this.exportProposalActionsToCalendar(
+      executingProposal,
+      options
+    );
+
     // Complete Execution Success
     const isFallback = Boolean(fallbackContext?.isFallback);
     const resultPayload = JSON.stringify({
@@ -423,6 +502,7 @@ export class ProposalExecutionService {
       cloudError: fallbackContext?.cloudError,
       reminderIds: executedReminderIds,
       notificationIds: scheduledNotificationIds,
+      ...(exportedCalendarEventIds.length > 0 ? { exportedCalendarEventIds } : {}),
       executedAt: new Date().toISOString(),
     });
 

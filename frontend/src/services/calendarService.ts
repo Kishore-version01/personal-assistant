@@ -284,12 +284,87 @@ export class CalendarService {
     }
   }
 
-  async exportSession(_input: CalendarExportInput): Promise<CalendarExportResult> {
-    return {
-      exported: false,
-      reason: 'error',
-      error: 'Not implemented',
-    };
+  async exportSession(input: CalendarExportInput): Promise<CalendarExportResult> {
+    if (Platform.OS === 'web') {
+      return { exported: false, reason: 'unavailable_on_web' };
+    }
+
+    if (
+      !Number.isFinite(input.startMs) ||
+      !Number.isFinite(input.durationMins) ||
+      input.durationMins <= 0
+    ) {
+      return { exported: false, reason: 'invalid_time' };
+    }
+
+    const perm = await this.getPermissionStatus();
+    if (perm.status !== 'granted') {
+      return { exported: false, reason: 'permission_denied' };
+    }
+
+    const adapter = this.resolveAdapter();
+    if (!adapter) {
+      return { exported: false, reason: 'unavailable_on_web' };
+    }
+
+    try {
+      const calendars = await adapter.getCalendarsAsync('event');
+      const writable = calendars.filter((c) => c.allowsModifications === true);
+
+      let targetCal = input.calendarId
+        ? calendars.find((c) => c.id === input.calendarId && c.allowsModifications !== false)
+        : writable.find((c) => c.isPrimary) ?? writable[0];
+
+      if (!targetCal) {
+        return { exported: false, reason: 'no_writable_calendar' };
+      }
+
+      const endMs = input.startMs + input.durationMins * 60_000;
+      const actionMarker = `[pa_action_id:${input.actionId}]`;
+
+      // Duplicate prevention: check [startMs - 60s, endMs + 60s] for matching marker or title+startMs
+      const existingEvents = await adapter.getEventsAsync(
+        [targetCal.id],
+        new Date(input.startMs - 60_000),
+        new Date(endMs + 60_000)
+      );
+
+      const match = existingEvents.find((evt) => {
+        if (typeof evt.notes === 'string' && evt.notes.includes(actionMarker)) {
+          return true;
+        }
+        const evtStartMs = parseTimestampMs(evt.startDate);
+        return evt.title === input.title && evtStartMs === input.startMs;
+      });
+
+      if (match) {
+        return {
+          exported: true,
+          eventId: match.id,
+          deduplicated: true,
+        };
+      }
+
+      const notes = input.notes ? `${input.notes}\n${actionMarker}` : actionMarker;
+      const eventId = await adapter.createEventAsync(targetCal.id, {
+        title: input.title,
+        startDate: new Date(input.startMs),
+        endDate: new Date(endMs),
+        notes,
+      });
+
+      return {
+        exported: true,
+        eventId,
+        deduplicated: false,
+      };
+    } catch (err) {
+      return {
+        exported: false,
+        reason: 'error',
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 }
 
