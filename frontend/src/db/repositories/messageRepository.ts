@@ -1,4 +1,10 @@
-import { ISQLiteDatabase, LocalMessage, CreateMessageInput, MessageRole } from '../types';
+import {
+  ISQLiteDatabase,
+  LocalMessage,
+  CreateMessageInput,
+  MessageRole,
+  SyncMergeResult,
+} from '../types';
 import { generateId, getDatabase } from '../database';
 
 const VALID_ROLES: MessageRole[] = ['user', 'assistant', 'system'];
@@ -87,5 +93,30 @@ export class MessageRepository {
       [id.trim()]
     );
     return (result.changes ?? 0) > 0;
+  }
+
+  /**
+   * Idempotently inserts an append-only synced message (no-op if ID already exists).
+   */
+  async upsertFromSync(record: LocalMessage): Promise<SyncMergeResult<LocalMessage>> {
+    const existing = await this.getById(record.id);
+    if (existing) {
+      return { applied: false, record: existing, reason: 'ignored_stale' };
+    }
+
+    const db = await this.getDb();
+    await db.runAsync(
+      `INSERT INTO local_messages (id, conversation_id, role, content, created_at, route)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        record.id,
+        record.conversation_id,
+        record.role,
+        record.content,
+        record.created_at,
+        record.route ?? null,
+      ]
+    );
+    return { applied: true, record: { ...record }, reason: 'inserted' };
   }
 }

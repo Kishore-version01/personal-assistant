@@ -9,6 +9,7 @@ import {
   FeasibilityStatus,
   ProposalExecutionStatus,
   ProposedActionItem,
+  SyncMergeResult,
 } from '../types';
 import { generateId, getDatabase } from '../database';
 
@@ -560,5 +561,100 @@ export class ProposalRepository {
     const db = await this.getDb();
     const result = await db.runAsync('DELETE FROM local_proposals WHERE id = ?;', id);
     return result.changes > 0;
+  }
+
+  /**
+   * Idempotently merges a synced proposal using Last-Write-Wins (updated_at UTC)
+   * with monotonic version tie-breaking.
+   */
+  async upsertFromSync(record: LocalProposal): Promise<SyncMergeResult<LocalProposal>> {
+    const db = await this.getDb();
+    const existing = await this.getById(record.id);
+
+    if (!existing) {
+      await db.runAsync(
+        `INSERT INTO local_proposals (
+          id, conversation_id, message_id, proposal_type, title, description,
+          proposed_actions, delivery_method, feasibility_status, warnings,
+          status, version, created_at, updated_at, approval_timestamp,
+          execution_status, execution_result
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          record.id,
+          record.conversation_id,
+          record.message_id ?? null,
+          record.proposal_type,
+          record.title,
+          record.description,
+          record.proposed_actions,
+          record.delivery_method,
+          record.feasibility_status,
+          record.warnings ?? null,
+          record.status,
+          record.version,
+          record.created_at,
+          record.updated_at,
+          record.approval_timestamp ?? null,
+          record.execution_status,
+          record.execution_result ?? null,
+        ]
+      );
+      return { applied: true, record: { ...record }, reason: 'inserted' };
+    }
+
+    const incomingTime = Date.parse(record.updated_at);
+    const existingTime = Date.parse(existing.updated_at);
+    const shouldApply =
+      !isNaN(incomingTime) &&
+      (incomingTime > existingTime ||
+        (incomingTime === existingTime && record.version > existing.version));
+
+    if (!shouldApply) {
+      return { applied: false, record: existing, reason: 'ignored_stale' };
+    }
+
+    await db.runAsync(
+      `UPDATE local_proposals
+       SET title = ?, description = ?, proposed_actions = ?, delivery_method = ?,
+           feasibility_status = ?, warnings = ?, status = ?, version = ?,
+           updated_at = ?, approval_timestamp = ?, execution_status = ?, execution_result = ?
+       WHERE id = ?`,
+      [
+        record.title,
+        record.description,
+        record.proposed_actions,
+        record.delivery_method,
+        record.feasibility_status,
+        record.warnings ?? null,
+        record.status,
+        record.version,
+        record.updated_at,
+        record.approval_timestamp ?? null,
+        record.execution_status,
+        record.execution_result ?? null,
+        record.id,
+      ]
+    );
+    return { applied: true, record: { ...record }, reason: 'updated' };
+  }
+
+  /**
+   * Idempotently deletes a synced proposal if the deletion timestamp is not stale.
+   */
+  async deleteFromSync(id: string, updatedAt: string): Promise<SyncMergeResult<LocalProposal>> {
+    const existing = await this.getById(id);
+    if (!existing) {
+      return { applied: false, record: null, reason: 'ignored_stale' };
+    }
+
+    const incomingTime = Date.parse(updatedAt);
+    const existingTime = Date.parse(existing.updated_at);
+    if (isNaN(incomingTime) || incomingTime < existingTime) {
+      return { applied: false, record: existing, reason: 'ignored_stale' };
+    }
+
+    const db = await this.getDb();
+    await db.runAsync('DELETE FROM local_proposals WHERE id = ?', [id.trim()]);
+    return { applied: true, record: null, reason: 'deleted' };
   }
 }

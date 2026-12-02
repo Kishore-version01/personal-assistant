@@ -172,6 +172,9 @@ export const CONFIG_KEYS = {
   DEVICE_REGISTERED_AT: 'pa_device_registered_at',
   LINKED_PRIMARY_DEVICE_ID: 'pa_linked_primary_device_id',
   IS_ONBOARDED: 'pa_is_onboarded',
+  SYNC_LAST_SERVER_SEQ: 'pa_sync_last_server_seq',
+  SYNC_PEER_KEYS: 'pa_sync_peer_keys',
+  SYNC_OUTBOX: 'pa_sync_outbox',
 } as const;
 
 export type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
