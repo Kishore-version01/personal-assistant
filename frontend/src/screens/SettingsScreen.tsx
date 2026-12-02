@@ -29,6 +29,8 @@ import {
   ConnectionTestResult,
 } from '../services/connection';
 import { privacyPolicyService } from '../services/privacyPolicy';
+import { ttsService } from '../services/ttsService';
+import { voiceService } from '../services/voiceService';
 import {
   getUserProfile,
   getDeviceIdentity,
@@ -105,6 +107,13 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
   const [calendarExportEnabled, setCalendarExportEnabled] = useState(false);
   const [isRequestingCalendarPerm, setIsRequestingCalendarPerm] = useState(false);
 
+  // --- Section F: Voice & TTS State ---
+  const [autoSpeakEnabled, setAutoSpeakEnabled] = useState(false);
+  const [isTogglingAutoSpeak, setIsTogglingAutoSpeak] = useState(false);
+  const [voiceAvailable, setVoiceAvailable] = useState<boolean>(
+    () => voiceService.getState().isAvailable
+  );
+
   // General feedback
   const [statusMessage, setStatusMessage] = useState<{ text: string; isError?: boolean } | null>(
     null
@@ -167,6 +176,11 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
     setCalendarSyncEnabled(calSync === 'true');
     const calExport = await AppConfigStore.getItem(CONFIG_KEYS.CALENDAR_EXPORT_ENABLED);
     setCalendarExportEnabled(calExport === 'true');
+
+    // 6. Load Voice & TTS settings
+    const autoSpeak = await ttsService.isAutoSpeakEnabled();
+    setAutoSpeakEnabled(autoSpeak);
+    setVoiceAvailable(voiceService.getState().isAvailable);
   }, []);
 
   useEffect(() => {
@@ -1172,6 +1186,84 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
               </Text>
             </TouchableOpacity>
           </View>
+        </View>
+
+        {/* SECTION F: Voice Input & Text-to-Speech */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.sectionTitle}>6. Voice Input & Text-to-Speech</Text>
+            <View
+              style={[
+                styles.badge,
+                { backgroundColor: autoSpeakEnabled ? '#DCFCE7' : '#F1F5F9' },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.badgeText,
+                  { color: autoSpeakEnabled ? '#15803D' : '#475569' },
+                ]}
+              >
+                {autoSpeakEnabled ? 'AUTO-SPEAK ON' : 'AUTO-SPEAK OFF'}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={styles.cardDescription}>
+            Configure local speech synthesis and review on-device voice recognition availability.
+          </Text>
+
+          <View style={styles.infoCallout}>
+            <Text style={styles.infoCalloutTitle}>
+              🎙️ Speech Recognition:{' '}
+              {voiceAvailable ? 'Available (On-Device / Browser)' : 'Unavailable (Text Input Active)'}
+            </Text>
+            <Text style={styles.infoCalloutBody}>
+              {strictPrivacyMode
+                ? 'Privacy Guarantee: Strict Privacy Mode is ON. All voice recognition runs locally on-device and external audio transmission is strictly blocked.'
+                : 'On-device speech recognition is preferred. External audio transcription is only permitted when explicitly configured.'}
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            style={[styles.primaryButton, isTogglingAutoSpeak && styles.buttonDisabled]}
+            onPress={async () => {
+              setIsTogglingAutoSpeak(true);
+              try {
+                const nextVal = !autoSpeakEnabled;
+                if (!nextVal) {
+                  await ttsService.stop();
+                }
+                const ok = await ttsService.setAutoSpeakEnabled(nextVal);
+                if (ok) {
+                  setAutoSpeakEnabled(nextVal);
+                  setStatusMessage({
+                    text: nextVal
+                      ? 'Auto-Speak TTS enabled for assistant responses.'
+                      : 'Auto-Speak TTS disabled.',
+                  });
+                } else {
+                  setStatusMessage({
+                    text: 'Failed to update Auto-Speak TTS preference.',
+                    isError: true,
+                  });
+                }
+              } finally {
+                setIsTogglingAutoSpeak(false);
+              }
+            }}
+            disabled={isTogglingAutoSpeak}
+          >
+            {isTogglingAutoSpeak ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <Text style={styles.primaryButtonText}>
+                {autoSpeakEnabled
+                  ? 'Disable Auto-Speak Assistant Responses'
+                  : 'Enable Auto-Speak Assistant Responses'}
+              </Text>
+            )}
+          </TouchableOpacity>
         </View>
       </ScrollView>
     </SafeAreaView>

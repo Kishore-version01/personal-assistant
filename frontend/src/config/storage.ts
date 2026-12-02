@@ -178,6 +178,7 @@ export const CONFIG_KEYS = {
   SYNC_LAST_SERVER_SEQ: 'pa_sync_last_server_seq',
   SYNC_PEER_KEYS: 'pa_sync_peer_keys',
   SYNC_OUTBOX: 'pa_sync_outbox',
+  TTS_AUTO_SPEAK_ENABLED: 'tts_auto_speak_enabled',
 } as const;
 
 export type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
