@@ -110,23 +110,24 @@
 - [x] Runtime configuration store (`AppConfigStore`)
 - [x] 68 frontend unit tests and 789 backend tests passing
 
-### Phase 4.3: Local SQLite Persistence & Native OS Scheduling Engine (Next)
-- [ ] Local SQLite database setup via `expo-sqlite` with SecureStore encryption key
-- [ ] Schema for `local_conversations`, `local_messages`, `local_memories`, and `local_reminders`
-- [ ] Native OS local notification scheduler (`Mode A: Local`) via `expo-notifications`
-- [ ] App-wake reconciliation service to resynchronize scheduled OS notifications
+### Phase 4.3: Local SQLite Persistence & Native OS Scheduling Engine (Completed)
+- [x] Local SQLite database setup via `expo-sqlite` with SecureStore encryption key (`frontend/src/db/database.ts`)
+- [x] Schema for `local_conversations`, `local_messages`, `local_memories`, and `local_reminders`
+- [x] Native OS local notification scheduler (`Mode A: Local`) via `expo-notifications` (`frontend/src/services/scheduler.ts`)
+- [x] App-wake reconciliation service to resynchronize scheduled OS notifications (`frontend/src/services/reconciliation.ts`)
 
-### Phase 4.4: Conversational Chat Interface & Strict Privacy Mode
-- [ ] Conversational chat screen with real-time execution pills (*"Deterministic"*, *"Gemini / External"*)
-- [ ] Local memory retrieval from SQLite into reasoning context
-- [ ] Deterministic request router wiring (0ms, zero-cost local reminder handling)
-- [ ] Direct Gemini inference integration with "Strict Privacy Mode" toggle
+### Phase 4.4: Conversational Chat Interface & Strict Privacy Mode (Completed)
+- [x] Conversational chat screen with real-time execution pills (*"Deterministic"*, *"Gemini / External"*) (`frontend/src/screens/ChatScreen.tsx`)
+- [x] Local memory retrieval from SQLite into reasoning context
+- [x] Deterministic request router wiring (0ms, zero-cost local reminder handling)
+- [x] Direct Gemini inference integration with "Strict Privacy Mode" toggle and Markdown rendering (`MarkdownText.tsx`)
 
 ### Phase 4.5: Schedule Proposal Card & Human Approval Flow (Completed)
 - [x] Interactive Schedule Proposal card with visual breakdown and explanations (`frontend/src/components/ProposalCard.tsx`)
 - [x] Human approval gate ("Approve" / "Reject") with atomic state transitions in SQLite (`proposalRepository.ts`, `proposalExecutionService.ts`)
 - [x] Delivery channel selector with mutual exclusion enforcement
 - [x] Session duration persistence on reminders (schema migration v3) and scheduler concurrency locking (`schedulerLock.ts`)
+- [x] Multi-event study plan scheduling & itemized review proposals
 
 ### Phase 4.6: End-to-End Cloud Push Wiring (Completed - docs/PHASE_4_6_SPEC.md)
 - [x] Task 1 (Backend): Real Expo Push Provider (`cloud/notifications/expo_provider.py`)
@@ -134,3 +135,33 @@
 - [x] Task 3 (Frontend): Device Push Token Sync & Handshake with Network Resilience (`frontend/src/services/notifications.ts`, `connection.ts`)
 - [x] Task 4 (Frontend): Set Proposal Default to Cloud (`frontend/src/services/proposalService.ts`, `ProposalCard.tsx`)
 - [x] Task 5 (Frontend): Execution Bridge with Graceful Local Fallback (`frontend/src/services/proposalExecutionService.ts`)
+
+### Phase 4.7: Accountless Multi-Device Pairing & Cryptographic Onboarding (Completed - ADR-009, ADR-010)
+- [x] Cryptographic Device Identity Layer with TweetNaCl Ed25519 signing keypairs (`identityService.ts`)
+- [x] Ephemeral 5-minute Cloud Relay API & PostgreSQL schema (`cloud/api/routes/pairing.py`, `schema.sql`)
+- [x] Pure TypeScript QR matrix generator (`qrCode.ts`) and canvas-free grid renderer (`QRCodeView.tsx`)
+- [x] Native mobile onboarding walkthrough (`OnboardingScreen.tsx`) & companion web pairing screen (`DeviceLoginScreen.tsx`)
+- [x] App lifecycle gating on `isOnboardingComplete()` (`App.tsx`)
+- [x] Full end-to-end cryptographic pairing integration test suite (35/35 tests passing)
+
+---
+
+## Phase 5: Native Integrations, Multi-Device Sync & Production Hardening (Next Milestones)
+
+### Phase 5.1: Native Calendar Integration (Expo Calendar)
+- [ ] Read-only device calendar event access (`expo-calendar`) for conflict detection
+- [ ] Feasibility validator checks against existing calendar busy slots before proposing study plans
+- [ ] Export approved study sessions to device calendar upon user request
+
+### Phase 5.2: End-to-End Encrypted Cross-Device Data Sync
+- [ ] Encrypted sync payload exchange between linked companion devices and primary mobile phone
+- [ ] Asymmetric Ed25519 / X25519 session encryption for real-time memory and conversation replication
+- [ ] Instant remote device revocation and local state purge
+
+### Phase 5.3: Voice Input & Audio Transcription
+- [ ] On-device speech recognition / Whisper integration for voice queries
+- [ ] Local TTS audio synthesis for spoken reminder playback
+
+### Phase 5.4: Production Build & Deployment Pipeline
+- [ ] Expo EAS configuration for Android APK/AAB and iOS build pipelines
+- [ ] Docker containerization and production deployment configuration for Railway cloud relay
