@@ -172,6 +172,7 @@ export const CONFIG_KEYS = {
   DEVICE_REGISTERED_AT: 'pa_device_registered_at',
   LINKED_PRIMARY_DEVICE_ID: 'pa_linked_primary_device_id',
   IS_ONBOARDED: 'pa_is_onboarded',
+  TTS_AUTO_SPEAK_ENABLED: 'tts_auto_speak_enabled',
 } as const;
 
 export type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
