@@ -12,15 +12,22 @@
 
 import { solveSchedule } from '../../scheduler/solver';
 import { SolveScheduleInput, TimeIntervalMs } from '../../scheduler/types';
+import type { CalendarService } from '../calendarService';
 import { parseScheduleCommand } from './commandParser';
 import { mapToScheduleDraft, ScheduleDraft } from './draftMapper';
 import { buildScheduleWindow } from './intentBuilder';
-import { assembleOccupiedIntervals, OccupancySources } from './occupancy';
+import {
+  assembleOccupiedIntervals,
+  createCalendarOccupancyAdapter,
+  OccupancySources,
+} from './occupancy';
 import { defaultGetOffsetMinutes, OffsetMinutesFn } from './time';
 
 export interface PlanScheduleDependencies {
   getOffsetMinutes?: OffsetMinutesFn;
   occupancySources?: OccupancySources;
+  calendarService?: Pick<CalendarService, 'getBusySlots'>;
+  enableCalendarSync?: boolean;
 }
 
 export type PlanScheduleResult =
@@ -50,9 +57,26 @@ export async function planSchedule(
     // 3. Assemble occupied intervals from injected sources
     let occupiedIntervals: TimeIntervalMs[] = [];
     let unparseableCount = 0;
-    if (deps.occupancySources) {
+    const shouldAttachCalendar =
+      Boolean(deps.calendarService) && deps.enableCalendarSync !== false;
+    const effectiveSources: OccupancySources | undefined = deps.occupancySources
+      ? shouldAttachCalendar && !deps.occupancySources.listCalendarBusySlots && deps.calendarService
+        ? {
+            ...deps.occupancySources,
+            listCalendarBusySlots: createCalendarOccupancyAdapter(deps.calendarService),
+          }
+        : deps.occupancySources
+      : shouldAttachCalendar && deps.calendarService
+      ? {
+          listActiveReminders: async () => [],
+          listOpenProposals: async () => [],
+          listCalendarBusySlots: createCalendarOccupancyAdapter(deps.calendarService),
+        }
+      : undefined;
+
+    if (effectiveSources) {
       const occ = await assembleOccupiedIntervals(
-        deps.occupancySources,
+        effectiveSources,
         windowResult.startMs,
         windowResult.endMs
       );

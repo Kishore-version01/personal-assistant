@@ -9,6 +9,7 @@
 
 import { ReminderRepository } from '../../db/repositories/reminderRepository';
 import { TimeIntervalMs } from '../../scheduler/types';
+import type { CalendarService } from '../calendarService';
 import { DEFAULT_REMINDER_BLOCK_MINS } from './time';
 
 export interface ActiveReminderItem {
@@ -31,9 +32,16 @@ export interface OpenProposalItem {
   actions: ProposedActionItem[];
 }
 
+export interface CalendarBusySlotItem {
+  startMs: number;
+  endMs: number;
+  label?: string;
+}
+
 export interface OccupancySources {
   listActiveReminders: () => Promise<ActiveReminderItem[]>;
   listOpenProposals: () => Promise<OpenProposalItem[]>;
+  listCalendarBusySlots?: (startMs: number, endMs: number) => Promise<CalendarBusySlotItem[]>;
 }
 
 export interface AssembleOccupancyResult {
@@ -113,7 +121,37 @@ export async function assembleOccupiedIntervals(
     }
   }
 
-  // 3. Deterministic sort by startMs, then endMs
+  // 3. Process optional device calendar busy slots (read-only, graceful degradation)
+  if (sources.listCalendarBusySlots) {
+    try {
+      const busySlots = await sources.listCalendarBusySlots(planningStartMs, planningEndMs);
+      if (Array.isArray(busySlots)) {
+        for (const slot of busySlots) {
+          if (
+            !Number.isFinite(slot.startMs) ||
+            !Number.isFinite(slot.endMs) ||
+            slot.endMs <= slot.startMs
+          ) {
+            unparseableCount++;
+            continue;
+          }
+          const cStart = Math.max(slot.startMs, planningStartMs);
+          const cEnd = Math.min(slot.endMs, planningEndMs);
+          if (cEnd > cStart) {
+            intervals.push({
+              startMs: cStart,
+              endMs: cEnd,
+              label: slot.label || 'Calendar event',
+            });
+          }
+        }
+      }
+    } catch {
+      // Graceful degradation: calendar provider failure yields zero extra busy slots
+    }
+  }
+
+  // 4. Deterministic sort by startMs, then endMs
   intervals.sort((a, b) => {
     if (a.startMs !== b.startMs) {
       return a.startMs - b.startMs;
@@ -142,6 +180,15 @@ export function createReminderOccupancyAdapter(
       duration_mins: r.duration_mins != null ? r.duration_mins : undefined,
       status: r.status,
     }));
+  };
+}
+
+export function createCalendarOccupancyAdapter(
+  calService: Pick<CalendarService, 'getBusySlots'>
+): (startMs: number, endMs: number) => Promise<CalendarBusySlotItem[]> {
+  return async (startMs: number, endMs: number) => {
+    const result = await calService.getBusySlots(startMs, endMs);
+    return result.intervals;
   };
 }
 

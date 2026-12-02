@@ -2,6 +2,12 @@ import {
   CalendarService,
   ExpoCalendarAdapter,
 } from '../services/calendarService';
+import {
+  assembleOccupiedIntervals,
+  createCalendarOccupancyAdapter,
+  OccupancySources,
+} from '../services/scheduling/occupancy';
+import { planSchedule } from '../services/scheduling/planSchedule';
 
 let mockPlatformOS = 'ios';
 
@@ -12,6 +18,20 @@ jest.mock('react-native', () => ({
     },
     select: jest.fn((obj: Record<string, unknown>) => obj[mockPlatformOS]),
   },
+  AppState: { addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+}));
+
+jest.mock('expo', () => ({
+  isRunningInExpoGo: () => false,
+}));
+
+jest.mock('expo-device', () => ({
+  isDevice: true,
+}));
+
+jest.mock('expo-constants', () => ({
+  default: { executionEnvironment: 'bare' },
+  ExecutionEnvironment: { Bare: 'bare', Standalone: 'standalone', StoreClient: 'storeClient' },
 }));
 
 function createMockAdapter(
@@ -226,6 +246,143 @@ describe('CalendarService (Phase 5.1)', () => {
       expect(res2.status).toBe('granted');
       expect(res2.intervals).toEqual([]);
       expect(res2.error).toContain('OS calendar bridge failure');
+    });
+  });
+
+  describe('Occupancy & planSchedule calendar integration', () => {
+    it('merges listCalendarBusySlots with reminders and open proposals, clips, and sorts deterministically', async () => {
+      const planningStartMs = Date.UTC(2026, 11, 3, 9, 0);
+      const planningEndMs = Date.UTC(2026, 11, 3, 18, 0);
+
+      const sources: OccupancySources = {
+        listActiveReminders: async () => [
+          {
+            id: 'rem-1',
+            title: 'Standup',
+            scheduled_at: '2026-12-03T10:00:00Z',
+            duration_mins: 30,
+            status: 'active',
+          },
+        ],
+        listOpenProposals: async () => [
+          {
+            id: 'prop-1',
+            status: 'pending_approval',
+            actions: [
+              {
+                type: 'create_scheduled_session',
+                scheduled_at: '2026-12-03T15:00:00Z',
+                duration_mins: 60,
+              },
+            ],
+          },
+        ],
+        listCalendarBusySlots: async () => [
+          {
+            startMs: Date.UTC(2026, 11, 3, 8, 30), // clips to 09:00
+            endMs: Date.UTC(2026, 11, 3, 9, 45),
+            label: 'Dentist',
+          },
+          {
+            startMs: Date.UTC(2026, 11, 3, 12, 0),
+            endMs: Date.UTC(2026, 11, 3, 13, 0),
+            label: 'Lunch',
+          },
+        ],
+      };
+
+      const res = await assembleOccupiedIntervals(sources, planningStartMs, planningEndMs);
+      expect(res.unparseableCount).toBe(0);
+      expect(res.intervals).toEqual([
+        {
+          startMs: Date.UTC(2026, 11, 3, 9, 0),
+          endMs: Date.UTC(2026, 11, 3, 9, 45),
+          label: 'Dentist',
+        },
+        {
+          startMs: Date.UTC(2026, 11, 3, 10, 0),
+          endMs: Date.UTC(2026, 11, 3, 10, 30),
+          label: 'Standup',
+        },
+        {
+          startMs: Date.UTC(2026, 11, 3, 12, 0),
+          endMs: Date.UTC(2026, 11, 3, 13, 0),
+          label: 'Lunch',
+        },
+        {
+          startMs: Date.UTC(2026, 11, 3, 15, 0),
+          endMs: Date.UTC(2026, 11, 3, 16, 0),
+          label: 'Proposal action (create_scheduled_session)',
+        },
+      ]);
+    });
+
+    it('degrades gracefully when listCalendarBusySlots throws or rejects', async () => {
+      const planningStartMs = Date.UTC(2026, 11, 3, 9, 0);
+      const planningEndMs = Date.UTC(2026, 11, 3, 18, 0);
+
+      const sources: OccupancySources = {
+        listActiveReminders: async () => [
+          {
+            id: 'rem-1',
+            title: 'Standup',
+            scheduled_at: '2026-12-03T10:00:00Z',
+            duration_mins: 30,
+            status: 'active',
+          },
+        ],
+        listOpenProposals: async () => [],
+        listCalendarBusySlots: async () => {
+          throw new Error('Calendar provider crashed');
+        },
+      };
+
+      const res = await assembleOccupiedIntervals(sources, planningStartMs, planningEndMs);
+      expect(res.intervals).toHaveLength(1);
+      expect(res.intervals[0].label).toBe('Standup');
+    });
+
+    it('planSchedule avoids a 2-hour device calendar event and schedules in remaining free window', async () => {
+      // nowMs = 2026-12-02T10:00:00Z -> tomorrow is 2026-12-03
+      const nowMs = Date.UTC(2026, 11, 2, 10, 0);
+      const getOffsetMinutes = () => 0;
+
+      const adapter = createMockAdapter({
+        getEventsAsync: jest.fn(async () => [
+          {
+            id: 'cal-evt-1',
+            title: 'Morning Block',
+            startDate: '2026-12-03T09:00:00Z',
+            endDate: '2026-12-03T11:00:00Z',
+            allDay: false,
+          },
+        ]),
+      });
+      const calService = new CalendarService(adapter);
+
+      const occupancySources: OccupancySources = {
+        listActiveReminders: async () => [],
+        listOpenProposals: async () => [],
+        listCalendarBusySlots: createCalendarOccupancyAdapter(calService),
+      };
+
+      const result = await planSchedule('Schedule study for 60 mins tomorrow morning', nowMs, {
+        getOffsetMinutes,
+        occupancySources,
+      });
+
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.draft.sessions.length).toBeGreaterThan(0);
+        const session = result.draft.sessions[0];
+        const sessionStart = Date.parse(session.startIso);
+        const sessionEnd = Date.parse(session.endIso);
+        const blockStart = Date.UTC(2026, 11, 3, 9, 0);
+        const blockEnd = Date.UTC(2026, 11, 3, 11, 0);
+        // Must not overlap [09:00, 11:00]
+        const overlaps = sessionStart < blockEnd && sessionEnd > blockStart;
+        expect(overlaps).toBe(false);
+      }
     });
   });
 });
