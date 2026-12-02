@@ -221,3 +221,13 @@ export interface UpdateProposalInput {
   execution_result?: string | null;
 }
 
+// ---------------------------------------------------------------------------
+// 6. Cross-Device Sync Merge Contracts (Phase 5.2)
+// ---------------------------------------------------------------------------
+
+export interface SyncMergeResult<T> {
+  applied: boolean;
+  record: T | null;
+  reason: 'inserted' | 'updated' | 'deleted' | 'ignored_stale';
+}
+

@@ -639,7 +639,8 @@ class SupabaseSessionRepository(SessionRepository):
         return self._fallback_pairing.list_linked_devices(primary_device_id)
 
     def revoke_linked_device(self, primary_device_id: str, secondary_device_id: str) -> bool:
-        """Revoke a linked companion device so it can no longer act as a secondary controller."""
+        """Revoke a linked companion device and purge any pending sync envelopes for it."""
+        revoked = False
         try:
             response = (
                 self.client.table("linked_devices")
@@ -650,11 +651,148 @@ class SupabaseSessionRepository(SessionRepository):
             )
             data = getattr(response, "data", None)
             if data and isinstance(data, list):
+                revoked = len(data) > 0
+        except Exception:
+            revoked = self._fallback_pairing.revoke_linked_device(primary_device_id, secondary_device_id)
+
+        self.purge_sync_envelopes_for_device(secondary_device_id)
+        return revoked
+
+    def is_device_pair_linked(self, primary_device_id: str, secondary_device_id: str) -> bool:
+        """Return True iff an active row exists in linked_devices for (primary_device_id, secondary_device_id)."""
+        try:
+            response = (
+                self.client.table("linked_devices")
+                .select("id")
+                .eq("primary_device_id", primary_device_id.strip())
+                .eq("secondary_device_id", secondary_device_id.strip())
+                .limit(1)
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            if isinstance(data, list):
                 return len(data) > 0
         except Exception:
             pass
 
-        return self._fallback_pairing.revoke_linked_device(primary_device_id, secondary_device_id)
+        return self._fallback_pairing.is_device_pair_linked(primary_device_id, secondary_device_id)
+
+    def enqueue_sync_envelopes(self, envelopes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Persist opaque E2EE sync envelopes with monotonic server_seq and envelope_id idempotency."""
+        if not envelopes:
+            return []
+
+        rows: list[dict[str, Any]] = []
+        for env in envelopes:
+            sender_ts = env["sender_created_at"]
+            exp_ts = env["expires_at"]
+            rows.append({
+                "envelope_id": env["envelope_id"],
+                "primary_device_id": env["primary_device_id"],
+                "sender_device_id": env["sender_device_id"],
+                "recipient_device_id": env["recipient_device_id"],
+                "nonce": env["nonce"],
+                "ciphertext": env["ciphertext"],
+                "signature": env["signature"],
+                "sender_created_at": sender_ts.isoformat() if isinstance(sender_ts, datetime) else sender_ts,
+                "expires_at": exp_ts.isoformat() if isinstance(exp_ts, datetime) else exp_ts,
+            })
+
+        try:
+            self.client.table("sync_envelopes").upsert(
+                rows, on_conflict="envelope_id", ignore_duplicates=True
+            ).execute()
+            env_ids = [r["envelope_id"] for r in rows]
+            fetched = (
+                self.client.table("sync_envelopes")
+                .select("*")
+                .in_("envelope_id", env_ids)
+                .execute()
+            )
+            data = getattr(fetched, "data", None)
+            if isinstance(data, list):
+                return data
+        except Exception:
+            pass
+
+        return self._fallback_pairing.enqueue_sync_envelopes(envelopes)
+
+    def pull_sync_envelopes(
+        self,
+        recipient_device_id: str,
+        after_seq: int = 0,
+        limit: int = 50,
+        now_utc: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return non-expired sync envelopes for recipient_device_id with server_seq > after_seq."""
+        cutoff = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        try:
+            response = (
+                self.client.table("sync_envelopes")
+                .select("*")
+                .eq("recipient_device_id", recipient_device_id.strip())
+                .gt("server_seq", after_seq)
+                .gt("expires_at", cutoff.isoformat())
+                .order("server_seq", desc=False)
+                .limit(limit)
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            if isinstance(data, list):
+                return data
+        except Exception:
+            pass
+
+        return self._fallback_pairing.pull_sync_envelopes(
+            recipient_device_id=recipient_device_id,
+            after_seq=after_seq,
+            limit=limit,
+            now_utc=cutoff,
+        )
+
+    def ack_sync_envelopes(self, recipient_device_id: str, envelope_ids: list[str]) -> int:
+        """Delete acknowledged sync envelopes scoped to recipient_device_id and return count."""
+        if not envelope_ids:
+            return 0
+        try:
+            response = (
+                self.client.table("sync_envelopes")
+                .delete()
+                .eq("recipient_device_id", recipient_device_id.strip())
+                .in_("envelope_id", envelope_ids)
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            if isinstance(data, list):
+                return len(data)
+        except Exception:
+            pass
+
+        return self._fallback_pairing.ack_sync_envelopes(recipient_device_id, envelope_ids)
+
+    def purge_sync_envelopes_for_device(self, device_id: str) -> int:
+        """Delete all sync envelopes where sender_device_id or recipient_device_id matches device_id."""
+        clean_id = device_id.strip()
+        try:
+            resp_out = (
+                self.client.table("sync_envelopes")
+                .delete()
+                .eq("sender_device_id", clean_id)
+                .execute()
+            )
+            resp_in = (
+                self.client.table("sync_envelopes")
+                .delete()
+                .eq("recipient_device_id", clean_id)
+                .execute()
+            )
+            out_data = getattr(resp_out, "data", None) or []
+            in_data = getattr(resp_in, "data", None) or []
+            return len(out_data) + len(in_data)
+        except Exception:
+            pass
+
+        return self._fallback_pairing.purge_sync_envelopes_for_device(clean_id)
 
 
 

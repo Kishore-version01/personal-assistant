@@ -5,6 +5,7 @@ import {
   UpdateReminderInput,
   ReminderFilter,
   ReminderStatus,
+  SyncMergeResult,
 } from '../types';
 import { generateId, getDatabase } from '../database';
 
@@ -311,5 +312,78 @@ export class ReminderRepository {
       [id.trim()]
     );
     return (result.changes ?? 0) > 0;
+  }
+
+  /**
+   * Idempotently merges a synced reminder using Last-Write-Wins (updated_at UTC).
+   */
+  async upsertFromSync(record: LocalReminder): Promise<SyncMergeResult<LocalReminder>> {
+    const db = await this.getDb();
+    const existing = await this.getById(record.id);
+
+    if (!existing) {
+      await db.runAsync(
+        `INSERT INTO local_reminders (
+          id, title, body, scheduled_at, status, created_at, updated_at, notification_id, delivery_metadata, duration_mins
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          record.id,
+          record.title,
+          record.body ?? null,
+          record.scheduled_at,
+          record.status,
+          record.created_at,
+          record.updated_at,
+          record.notification_id ?? null,
+          record.delivery_metadata ?? null,
+          record.duration_mins ?? null,
+        ]
+      );
+      return { applied: true, record: { ...record }, reason: 'inserted' };
+    }
+
+    const incomingTime = Date.parse(record.updated_at);
+    const existingTime = Date.parse(existing.updated_at);
+    if (isNaN(incomingTime) || incomingTime <= existingTime) {
+      return { applied: false, record: existing, reason: 'ignored_stale' };
+    }
+
+    await db.runAsync(
+      `UPDATE local_reminders
+       SET title = ?, body = ?, scheduled_at = ?, status = ?, updated_at = ?, notification_id = ?, delivery_metadata = ?, duration_mins = ?
+       WHERE id = ?`,
+      [
+        record.title,
+        record.body ?? null,
+        record.scheduled_at,
+        record.status,
+        record.updated_at,
+        record.notification_id ?? null,
+        record.delivery_metadata ?? null,
+        record.duration_mins ?? null,
+        record.id,
+      ]
+    );
+    return { applied: true, record: { ...record }, reason: 'updated' };
+  }
+
+  /**
+   * Idempotently deletes a synced reminder if the deletion timestamp is not stale.
+   */
+  async deleteFromSync(id: string, updatedAt: string): Promise<SyncMergeResult<LocalReminder>> {
+    const existing = await this.getById(id);
+    if (!existing) {
+      return { applied: false, record: null, reason: 'ignored_stale' };
+    }
+
+    const incomingTime = Date.parse(updatedAt);
+    const existingTime = Date.parse(existing.updated_at);
+    if (isNaN(incomingTime) || incomingTime < existingTime) {
+      return { applied: false, record: existing, reason: 'ignored_stale' };
+    }
+
+    const db = await this.getDb();
+    await db.runAsync(`DELETE FROM local_reminders WHERE id = ?`, [id.trim()]);
+    return { applied: true, record: null, reason: 'deleted' };
   }
 }

@@ -17,6 +17,59 @@ import {
   DeviceIdentity,
   UserProfile,
 } from './identityService';
+import { deriveX25519KeyPairFromEd25519 } from './syncCryptoService';
+
+export interface SyncPeerKeyBundle {
+  ed25519PublicKey: string;
+  x25519PublicKey: string;
+}
+
+async function loadSyncPeerKeys(): Promise<Record<string, SyncPeerKeyBundle>> {
+  const raw = await AppConfigStore.getItem(CONFIG_KEYS.SYNC_PEER_KEYS);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveSyncPeerKey(deviceId: string, bundle: SyncPeerKeyBundle): Promise<void> {
+  if (!deviceId) return;
+  const current = await loadSyncPeerKeys();
+  current[deviceId] = bundle;
+  await AppConfigStore.setItem(CONFIG_KEYS.SYNC_PEER_KEYS, JSON.stringify(current));
+}
+
+async function removeSyncPeerKey(deviceId: string): Promise<void> {
+  if (!deviceId) return;
+  const current = await loadSyncPeerKeys();
+  if (deviceId in current) {
+    delete current[deviceId];
+    await AppConfigStore.setItem(CONFIG_KEYS.SYNC_PEER_KEYS, JSON.stringify(current));
+  }
+}
+
+function parsePeerPublicKeyPayload(rawPublicKey: unknown): SyncPeerKeyBundle | null {
+  if (typeof rawPublicKey !== 'string' || !rawPublicKey.trim()) return null;
+  try {
+    const parsed = JSON.parse(rawPublicKey);
+    if (
+      parsed &&
+      typeof parsed.ed25519PublicKey === 'string' &&
+      typeof parsed.x25519PublicKey === 'string'
+    ) {
+      return {
+        ed25519PublicKey: parsed.ed25519PublicKey,
+        x25519PublicKey: parsed.x25519PublicKey,
+      };
+    }
+  } catch {
+    // Legacy pairing payload: raw Ed25519 public key without X25519
+  }
+  return null;
+}
 
 export interface PairingSessionData {
   pairingToken: string;
@@ -97,11 +150,25 @@ export class PairingService {
       };
     }
 
+    let publicKeyPayload = identity.publicKey;
+    const privRes = await SecureCredentialStore.getItem(STORAGE_KEYS.DEVICE_PRIVATE_KEY);
+    if (privRes?.value) {
+      try {
+        const x25519 = deriveX25519KeyPairFromEd25519(privRes.value);
+        publicKeyPayload = JSON.stringify({
+          ed25519PublicKey: identity.publicKey,
+          x25519PublicKey: x25519.publicKey,
+        });
+      } catch {
+        // Fallback to raw Ed25519 public key
+      }
+    }
+
     const payload = {
       secondary_device_id: identity.deviceId,
       secondary_device_name: identity.deviceName,
       platform: identity.platform,
-      public_key: identity.publicKey,
+      public_key: publicKeyPayload,
     };
 
     const headers: Record<string, string> = {
@@ -187,6 +254,17 @@ export class PairingService {
               AppConfigStore.setItem(CONFIG_KEYS.IS_ONBOARDED, 'true'),
             ]);
 
+            if (
+              primaryDeviceId &&
+              typeof parsedSync.primaryEd25519PublicKey === 'string' &&
+              typeof parsedSync.primaryX25519PublicKey === 'string'
+            ) {
+              await saveSyncPeerKey(primaryDeviceId, {
+                ed25519PublicKey: parsedSync.primaryEd25519PublicKey,
+                x25519PublicKey: parsedSync.primaryX25519PublicKey,
+              });
+            }
+
             onApproved({ displayName, timezone });
             return;
           } catch {
@@ -267,10 +345,19 @@ export class PairingService {
     const signatureBytes = nacl.sign.detached(messageToSign, secretKeyBytes);
     const signatureBase64 = encodeBase64(signatureBytes);
 
+    let primaryX25519PublicKey: string | undefined;
+    try {
+      primaryX25519PublicKey = deriveX25519KeyPairFromEd25519(privateKeyResult.value).publicKey;
+    } catch {
+      primaryX25519PublicKey = undefined;
+    }
+
     const syncPayload = JSON.stringify({
       displayName: userProfile?.displayName || 'User',
       timezone: userProfile?.timezone || 'UTC',
       primaryDeviceId: identity.deviceId,
+      primaryEd25519PublicKey: identity.publicKey,
+      ...(primaryX25519PublicKey ? { primaryX25519PublicKey } : {}),
     });
 
     // 3. Submit approval
@@ -294,6 +381,12 @@ export class PairingService {
     }
 
     const approveData = await approveResp.json();
+    const secondaryDeviceId = approveData.secondary_device_id || sessionData.secondary_device_id;
+    const secondaryPeerBundle = parsePeerPublicKeyPayload(sessionData.public_key);
+    if (secondaryDeviceId && secondaryPeerBundle) {
+      await saveSyncPeerKey(secondaryDeviceId, secondaryPeerBundle);
+    }
+
     return {
       success: true,
       secondaryDeviceId: approveData.secondary_device_id,
@@ -352,6 +445,9 @@ export class PairingService {
       );
       if (!resp.ok) return false;
       const data = await resp.json();
+      if (data.success) {
+        await removeSyncPeerKey(secondaryDeviceId);
+      }
       return Boolean(data.success);
     } catch {
       return false;

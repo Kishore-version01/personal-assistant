@@ -420,5 +420,25 @@ CREATE TABLE IF NOT EXISTS linked_devices (
 
 CREATE INDEX IF NOT EXISTS idx_linked_primary ON linked_devices (primary_device_id);
 
+-- 13. Ephemeral E2EE Sync Envelopes Relay Table (Phase 5.2)
+CREATE TABLE IF NOT EXISTS sync_envelopes (
+    server_seq BIGSERIAL PRIMARY KEY,
+    envelope_id TEXT NOT NULL UNIQUE,
+    primary_device_id TEXT NOT NULL,
+    sender_device_id TEXT NOT NULL,
+    recipient_device_id TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    ciphertext TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    sender_created_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sync_recipient_seq
+    ON sync_envelopes (recipient_device_id, server_seq);
+CREATE INDEX IF NOT EXISTS idx_sync_expires_at
+    ON sync_envelopes (expires_at);
+
+
 
 
