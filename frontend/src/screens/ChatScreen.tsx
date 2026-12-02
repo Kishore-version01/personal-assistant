@@ -16,6 +16,8 @@ import { chatPipelineService } from '../services/chatPipeline';
 import { privacyPolicyService } from '../services/privacyPolicy';
 import { proposalService } from '../services/proposalService';
 import { proposalExecutionService } from '../services/proposalExecutionService';
+import { voiceService, VoiceStateSnapshot } from '../services/voiceService';
+import { ttsService, TtsState } from '../services/ttsService';
 import { ProposalCard } from '../components/ProposalCard';
 import { MarkdownText } from '../components/MarkdownText';
 
@@ -33,6 +35,8 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [strictPrivacyActive, setStrictPrivacyActive] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [voiceState, setVoiceState] = useState<VoiceStateSnapshot>(() => voiceService.getState());
+  const [ttsState, setTtsState] = useState<TtsState>(() => ttsService.getState());
 
   const flatListRef = useRef<FlatList>(null);
   const isSubmittingRef = useRef(false);
@@ -68,6 +72,19 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     loadConversationData();
   }, [loadConversationData]);
 
+  useEffect(() => {
+    const unsubscribeVoice = voiceService.subscribe(setVoiceState);
+    const unsubscribeTts = ttsService.subscribe(setTtsState);
+    void ttsService.isAutoSpeakEnabled();
+
+    return () => {
+      unsubscribeVoice();
+      unsubscribeTts();
+      void ttsService.stop();
+      void voiceService.cancelListening();
+    };
+  }, []);
+
   // Handle starting a new conversation
   const handleNewConversation = async () => {
     if (isProcessing) return;
@@ -86,17 +103,19 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
     }
   };
 
-  // Handle sending a message
-  const handleSend = async () => {
-    const trimmed = inputText.trim();
+  // Shared message submission for both text and voice transcripts
+  const submitMessageText = async (rawText: string) => {
+    const trimmed = rawText.trim();
     if (!trimmed || isProcessing || isSubmittingRef.current || !conversation) {
       return;
     }
 
+    // Stop any active TTS playback before processing a new user turn
+    void ttsService.stop();
+
     // Lock against duplicate submission
     isSubmittingRef.current = true;
     setIsProcessing(true);
-    setInputText('');
     setErrorMessage(null);
 
     try {
@@ -129,6 +148,12 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
       setTimeout(() => {
         flatListRef.current?.scrollToEnd({ animated: true });
       }, 100);
+
+      // Auto-speak assistant response if enabled
+      const autoSpeak = await ttsService.isAutoSpeakEnabled();
+      if (autoSpeak) {
+        void ttsService.speak(result.assistantMessage.content, result.assistantMessage.id);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error processing request';
       setErrorMessage(`Request failed: ${msg}`);
@@ -136,6 +161,56 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
       setIsProcessing(false);
       isSubmittingRef.current = false;
     }
+  };
+
+  // Handle sending a text message
+  const handleSend = async () => {
+    const trimmed = inputText.trim();
+    if (!trimmed || isProcessing || isSubmittingRef.current || !conversation) {
+      return;
+    }
+    setInputText('');
+    await submitMessageText(trimmed);
+  };
+
+  // Handle starting/stopping voice input
+  const handleToggleRecording = async () => {
+    if (isProcessing) return;
+
+    if (voiceState.recordingState === 'listening') {
+      const result = await voiceService.stopListening();
+      const transcript = result.transcript.trim();
+      if (transcript.length > 0) {
+        await submitMessageText(transcript);
+      }
+      return;
+    }
+
+    if (voiceState.recordingState === 'idle' || voiceState.recordingState === 'error') {
+      // Immediately interrupt TTS so assistant audio never bleeds into mic
+      await ttsService.stop();
+      setErrorMessage(null);
+      const startResult = await voiceService.startListening();
+      if (!startResult.started && startResult.error) {
+        setErrorMessage(startResult.error);
+      }
+    }
+  };
+
+  const handleToggleAutoSpeak = async () => {
+    const next = !ttsState.autoSpeakEnabled;
+    if (!next) {
+      await ttsService.stop();
+    }
+    await ttsService.setAutoSpeakEnabled(next);
+  };
+
+  const handleSpeakMessage = async (message: LocalMessage) => {
+    if (ttsState.isSpeaking && ttsState.activeMessageId === message.id) {
+      await ttsService.stop();
+      return;
+    }
+    await ttsService.speak(message.content, message.id);
   };
 
   // Handle keyboard events (Enter to send, Shift+Enter for new line on web)
@@ -295,6 +370,17 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
             <View style={styles.headerButtons}>
               <TouchableOpacity
                 style={styles.headerIconButton}
+                onPress={handleToggleAutoSpeak}
+                accessibilityLabel={
+                  ttsState.autoSpeakEnabled ? 'Mute auto-speak' : 'Enable auto-speak'
+                }
+              >
+                <Text style={styles.headerButtonText}>
+                  {ttsState.autoSpeakEnabled ? '🔊' : '🔇'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.headerIconButton}
                 onPress={handleNewConversation}
                 disabled={isProcessing}
               >
@@ -379,11 +465,27 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
                       ]}
                     />
 
-                    {!isUser && badge && (
-                      <View style={[styles.routeBadge, { backgroundColor: badge.bg }]}>
-                        <Text style={[styles.routeBadgeText, { color: badge.color }]}>
-                          {badge.label}
-                        </Text>
+                    {!isUser && (
+                      <View style={styles.assistantMetaRow}>
+                        {badge ? (
+                          <View style={[styles.routeBadge, { backgroundColor: badge.bg }]}>
+                            <Text style={[styles.routeBadgeText, { color: badge.color }]}>
+                              {badge.label}
+                            </Text>
+                          </View>
+                        ) : (
+                          <View />
+                        )}
+                        <TouchableOpacity
+                          style={styles.speakButton}
+                          onPress={() => handleSpeakMessage(item)}
+                        >
+                          <Text style={styles.speakButtonText}>
+                            {ttsState.isSpeaking && ttsState.activeMessageId === item.id
+                              ? '⏹ Stop'
+                              : '🔊 Speak'}
+                          </Text>
+                        </TouchableOpacity>
                       </View>
                     )}
 
@@ -424,8 +526,45 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
           </View>
         )}
 
+        {/* Voice Recording Indicator Bar */}
+        {(voiceState.recordingState === 'listening' ||
+          voiceState.recordingState === 'processing') && (
+          <View style={styles.recordingBar}>
+            <View style={styles.recordingDot} />
+            <Text style={styles.recordingText} numberOfLines={2}>
+              {voiceState.recordingState === 'processing'
+                ? 'Finalizing transcript...'
+                : voiceState.interimTranscript || 'Listening...'}
+            </Text>
+            <TouchableOpacity
+              style={styles.recordingCancelButton}
+              onPress={() => void voiceService.cancelListening()}
+            >
+              <Text style={styles.recordingCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Input Bar */}
         <View style={styles.inputContainer}>
+          <TouchableOpacity
+            style={[
+              styles.micButton,
+              voiceState.recordingState === 'listening' && styles.micButtonActive,
+              isProcessing && styles.micButtonDisabled,
+            ]}
+            onPress={handleToggleRecording}
+            disabled={isProcessing}
+            accessibilityLabel={
+              voiceState.recordingState === 'listening'
+                ? 'Stop voice recording'
+                : 'Start voice recording'
+            }
+          >
+            <Text style={styles.micButtonText}>
+              {voiceState.recordingState === 'listening' ? '⏹' : '🎤'}
+            </Text>
+          </TouchableOpacity>
           <TextInput
             style={styles.textInput}
             placeholder="Type a reminder or message..."
@@ -695,5 +834,80 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
+  },
+  assistantMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
+    gap: 8,
+  },
+  speakButton: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  speakButtonText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  recordingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF2F2',
+    borderTopWidth: 1,
+    borderTopColor: '#FECACA',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  recordingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#DC2626',
+  },
+  recordingText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#991B1B',
+    fontWeight: '500',
+  },
+  recordingCancelButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  recordingCancelText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#B91C1C',
+  },
+  micButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  micButtonActive: {
+    backgroundColor: '#DC2626',
+    borderColor: '#DC2626',
+  },
+  micButtonDisabled: {
+    opacity: 0.5,
+  },
+  micButtonText: {
+    fontSize: 16,
   },
 });
