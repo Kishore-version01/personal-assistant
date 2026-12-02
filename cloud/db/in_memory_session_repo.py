@@ -35,6 +35,9 @@ class InMemorySessionRepository(SessionRepository):
         self._pairing_sessions: dict[str, dict[str, Any]] = {}
         # primary_device_id -> list of linked secondary device dicts
         self._linked_devices: dict[str, list[dict[str, Any]]] = {}
+        # E2EE sync envelopes and monotonic sequence counter (Phase 5.2)
+        self._sync_envelopes: list[dict[str, Any]] = []
+        self._sync_seq_counter: int = 0
 
     def atomic_commit_plan(self, plan: ActionPlan) -> CommitResult:
         """Atomically persist an ActionPlan in memory with idempotency and conflict checking."""
@@ -548,7 +551,7 @@ class InMemorySessionRepository(SessionRepository):
             return copy.deepcopy(records)
 
     def revoke_linked_device(self, primary_device_id: str, secondary_device_id: str) -> bool:
-        """Revoke a linked companion device so it can no longer act as a secondary controller."""
+        """Revoke a linked companion device and purge any pending sync envelopes for it."""
         prim_id = primary_device_id.strip()
         sec_id = secondary_device_id.strip()
         with self._lock:
@@ -557,7 +560,100 @@ class InMemorySessionRepository(SessionRepository):
             self._linked_devices[prim_id] = [
                 d for d in records if d["secondary_device_id"] != sec_id
             ]
+            self.purge_sync_envelopes_for_device(sec_id)
             return len(self._linked_devices[prim_id]) < initial_len
+
+    def is_device_pair_linked(self, primary_device_id: str, secondary_device_id: str) -> bool:
+        """Return True iff an active link exists for (primary_device_id, secondary_device_id)."""
+        prim_id = primary_device_id.strip()
+        sec_id = secondary_device_id.strip()
+        with self._lock:
+            records = self._linked_devices.get(prim_id, [])
+            return any(d["secondary_device_id"] == sec_id for d in records)
+
+    def enqueue_sync_envelopes(self, envelopes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Persist opaque E2EE sync envelopes with monotonic server_seq and envelope_id idempotency."""
+        now_utc = datetime.now(timezone.utc)
+        results: list[dict[str, Any]] = []
+        with self._lock:
+            by_id = {e["envelope_id"]: e for e in self._sync_envelopes}
+            for env in envelopes:
+                env_id = env["envelope_id"]
+                existing = by_id.get(env_id)
+                if existing is not None:
+                    results.append(copy.deepcopy(existing))
+                    continue
+
+                self._sync_seq_counter += 1
+                record = {
+                    "server_seq": self._sync_seq_counter,
+                    "envelope_id": env_id,
+                    "primary_device_id": env["primary_device_id"],
+                    "sender_device_id": env["sender_device_id"],
+                    "recipient_device_id": env["recipient_device_id"],
+                    "nonce": env["nonce"],
+                    "ciphertext": env["ciphertext"],
+                    "signature": env["signature"],
+                    "sender_created_at": env["sender_created_at"],
+                    "expires_at": env["expires_at"],
+                    "created_at": now_utc,
+                }
+                self._sync_envelopes.append(record)
+                by_id[env_id] = record
+                results.append(copy.deepcopy(record))
+        return results
+
+    def pull_sync_envelopes(
+        self,
+        recipient_device_id: str,
+        after_seq: int = 0,
+        limit: int = 50,
+        now_utc: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return non-expired sync envelopes for recipient_device_id with server_seq > after_seq."""
+        cutoff = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        clean_recipient = recipient_device_id.strip()
+        with self._lock:
+            matching = [
+                copy.deepcopy(e)
+                for e in self._sync_envelopes
+                if e["recipient_device_id"] == clean_recipient
+                and e["server_seq"] > after_seq
+                and e["expires_at"].astimezone(timezone.utc) > cutoff
+            ]
+            matching.sort(key=lambda e: e["server_seq"])
+            return matching[:limit]
+
+    def ack_sync_envelopes(self, recipient_device_id: str, envelope_ids: list[str]) -> int:
+        """Delete acknowledged sync envelopes scoped to recipient_device_id and return count."""
+        if not envelope_ids:
+            return 0
+        clean_recipient = recipient_device_id.strip()
+        target_ids = set(envelope_ids)
+        with self._lock:
+            before = len(self._sync_envelopes)
+            self._sync_envelopes = [
+                e
+                for e in self._sync_envelopes
+                if not (
+                    e["recipient_device_id"] == clean_recipient
+                    and e["envelope_id"] in target_ids
+                )
+            ]
+            return before - len(self._sync_envelopes)
+
+    def purge_sync_envelopes_for_device(self, device_id: str) -> int:
+        """Delete all sync envelopes where sender_device_id or recipient_device_id matches device_id."""
+        clean_id = device_id.strip()
+        with self._lock:
+            before = len(self._sync_envelopes)
+            self._sync_envelopes = [
+                e
+                for e in self._sync_envelopes
+                if e["sender_device_id"] != clean_id
+                and e["recipient_device_id"] != clean_id
+            ]
+            return before - len(self._sync_envelopes)
 
     def clear(self) -> None:
         """Clear all in-memory repository state."""
@@ -567,4 +663,6 @@ class InMemorySessionRepository(SessionRepository):
             self._devices.clear()
             self._pairing_sessions.clear()
             self._linked_devices.clear()
+            self._sync_envelopes.clear()
+            self._sync_seq_counter = 0
 

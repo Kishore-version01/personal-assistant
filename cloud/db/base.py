@@ -286,8 +286,37 @@ class SessionRepository(ABC):
         raise NotImplementedError("list_linked_devices is not implemented.")
 
     def revoke_linked_device(self, primary_device_id: str, secondary_device_id: str) -> bool:
-        """Revoke a linked companion device so it can no longer act as a secondary controller."""
+        """Revoke a linked companion device so it can no longer act as a secondary controller.
+
+        Implementations must also purge pending sync envelopes for the revoked device.
+        """
         raise NotImplementedError("revoke_linked_device is not implemented.")
+
+    def is_device_pair_linked(self, primary_device_id: str, secondary_device_id: str) -> bool:
+        """Return True iff an active link exists for (primary_device_id, secondary_device_id)."""
+        raise NotImplementedError("is_device_pair_linked is not implemented.")
+
+    def enqueue_sync_envelopes(self, envelopes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Persist opaque E2EE sync envelopes with monotonic server_seq and envelope_id idempotency."""
+        raise NotImplementedError("enqueue_sync_envelopes is not implemented.")
+
+    def pull_sync_envelopes(
+        self,
+        recipient_device_id: str,
+        after_seq: int = 0,
+        limit: int = 50,
+        now_utc: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return non-expired sync envelopes for recipient_device_id with server_seq > after_seq."""
+        raise NotImplementedError("pull_sync_envelopes is not implemented.")
+
+    def ack_sync_envelopes(self, recipient_device_id: str, envelope_ids: list[str]) -> int:
+        """Delete acknowledged sync envelopes scoped to recipient_device_id and return count."""
+        raise NotImplementedError("ack_sync_envelopes is not implemented.")
+
+    def purge_sync_envelopes_for_device(self, device_id: str) -> int:
+        """Delete all sync envelopes where sender_device_id or recipient_device_id matches device_id."""
+        raise NotImplementedError("purge_sync_envelopes_for_device is not implemented.")
 
 
 
