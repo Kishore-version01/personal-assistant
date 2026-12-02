@@ -32,6 +32,12 @@
           "color": "#ffffff"
         }
       ],
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Allow Personal AI Assistant to read your calendar to avoid scheduling conflicts and optionally export approved study sessions."
+        }
+      ],
       "expo-sqlite",
       "expo-status-bar"
     ],

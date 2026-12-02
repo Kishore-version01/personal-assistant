@@ -172,6 +172,9 @@ export const CONFIG_KEYS = {
   DEVICE_REGISTERED_AT: 'pa_device_registered_at',
   LINKED_PRIMARY_DEVICE_ID: 'pa_linked_primary_device_id',
   IS_ONBOARDED: 'pa_is_onboarded',
+  CALENDAR_SYNC_ENABLED: 'pa_calendar_sync_enabled',
+  CALENDAR_EXPORT_ENABLED: 'pa_calendar_export_enabled',
+  DEFAULT_EXPORT_CALENDAR_ID: 'pa_default_export_calendar_id',
 } as const;
 
 export type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
