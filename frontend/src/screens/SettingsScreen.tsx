@@ -86,6 +86,7 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
   const [isCloudKeyConfigured, setIsCloudKeyConfigured] = useState(false);
   const [cloudTesting, setCloudTesting] = useState(false);
   const [cloudTestResult, setCloudTestResult] = useState<ConnectionTestResult | null>(null);
+  const [cloudSaveStatus, setCloudSaveStatus] = useState<{ text: string; isError?: boolean } | null>(null);
   const [cloudUrlWarning, setCloudUrlWarning] = useState<string | null>(null);
   const [cloudUrlError, setCloudUrlError] = useState<string | null>(null);
   const [showCustomServerConfig, setShowCustomServerConfig] = useState(false);
@@ -340,15 +341,20 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
 
   // --- Cloud Actions ---
   const handleSaveCloudConfig = async () => {
+    setCloudSaveStatus(null);
     const trimmedUrl = cloudUrlInput.trim();
     if (!trimmedUrl) {
-      setStatusMessage({ text: 'Please provide a Cloud Base URL.', isError: true });
+      const msg = 'Please provide a Cloud Base URL.';
+      setCloudSaveStatus({ text: msg, isError: true });
+      setStatusMessage({ text: msg, isError: true });
       return;
     }
 
     const validation = validateCloudUrl(trimmedUrl);
     if (!validation.isValid || !validation.normalizedUrl) {
-      setStatusMessage({ text: validation.error ?? 'Invalid cloud URL.', isError: true });
+      const msg = validation.error ?? 'Invalid cloud URL.';
+      setCloudSaveStatus({ text: msg, isError: true });
+      setStatusMessage({ text: msg, isError: true });
       return;
     }
 
@@ -362,7 +368,9 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
         cloudKeyInput.trim()
       );
       if (!keyRes.success) {
-        setStatusMessage({ text: keyRes.error ?? 'Failed to save Cloud API key.', isError: true });
+        const msg = keyRes.error ?? 'Failed to save Cloud API key.';
+        setCloudSaveStatus({ text: msg, isError: true });
+        setStatusMessage({ text: msg, isError: true });
         return;
       }
       setIsCloudKeyConfigured(true);
@@ -370,7 +378,9 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
     }
 
     setCloudUrlInput(validation.normalizedUrl);
-    setStatusMessage({ text: 'Cloud configuration saved successfully.' });
+    const successMsg = '✓ Cloud server configuration saved successfully.';
+    setCloudSaveStatus({ text: successMsg });
+    setStatusMessage({ text: successMsg });
     setCloudTestResult(null);
   };
 
@@ -876,13 +886,33 @@ export function SettingsScreen({ onBack, onOpenPairing }: SettingsScreenProps) {
                     onPress={async () => {
                       await AppConfigStore.deleteItem(CONFIG_KEYS.CLOUD_API_BASE_URL);
                       setCloudUrlInput('');
-                      setStatusMessage({ text: 'Reverted to default managed cloud service.' });
+                      const msg = 'Reverted to default managed cloud service.';
+                      setCloudSaveStatus({ text: msg });
+                      setStatusMessage({ text: msg });
                     }}
                   >
                     <Text style={styles.secondaryButtonText}>Revert to Default</Text>
                   </TouchableOpacity>
                 )}
               </View>
+
+              {cloudSaveStatus && (
+                <View
+                  style={[
+                    styles.resultBox,
+                    cloudSaveStatus.isError ? styles.resultBoxError : styles.resultBoxSuccess,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.resultText,
+                      cloudSaveStatus.isError ? styles.resultTextError : styles.resultTextSuccess,
+                    ]}
+                  >
+                    {cloudSaveStatus.text}
+                  </Text>
+                </View>
+              )}
 
               {cloudUrlInput.trim().length > 0 && (
                 <TouchableOpacity

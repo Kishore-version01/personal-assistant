@@ -72,6 +72,26 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   // --- Step 5: Notifications State ---
   const [notificationPermissionGranted, setNotificationPermissionGranted] = useState(false);
   const [isRequestingNotification, setIsRequestingNotification] = useState(false);
+  const [notificationStatusNote, setNotificationStatusNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (currentStep !== 'finish') return;
+    let active = true;
+    notificationService
+      .checkPermissions()
+      .then((granted) => {
+        if (active && granted) {
+          setNotificationPermissionGranted(true);
+          setNotificationStatusNote('Notifications are already enabled on this device.');
+        }
+      })
+      .catch(() => {
+        // Ignore permission pre-check failures
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentStep]);
 
   // Initialize or preview device keypair when reaching device step
   useEffect(() => {
@@ -105,11 +125,36 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   // Handler: Request Push Notification Permission
   const handleRequestNotification = async () => {
     setIsRequestingNotification(true);
+    setNotificationStatusNote(null);
     try {
       const res = await notificationService.registerForPushNotifications();
-      setNotificationPermissionGranted(res.state === 'registered');
+      const hasOsPermission =
+        res.state === 'registered' ||
+        res.state === 'permission_granted_token_pending' ||
+        (await notificationService.checkPermissions());
+
+      if (res.state === 'registered') {
+        setNotificationPermissionGranted(true);
+        setNotificationStatusNote('Push and local notifications are enabled!');
+      } else if (hasOsPermission) {
+        setNotificationPermissionGranted(true);
+        setNotificationStatusNote(
+          'Local notifications are enabled! (Remote cloud push requires Firebase FCM setup in Settings.)'
+        );
+      } else if (res.state === 'permission_denied') {
+        setNotificationPermissionGranted(false);
+        setNotificationStatusNote(
+          'Permission denied. You can enable notifications later in device Settings.'
+        );
+      } else {
+        setNotificationPermissionGranted(false);
+        setNotificationStatusNote(
+          res.error || 'Notifications could not be enabled right now. You can retry in Settings.'
+        );
+      }
     } catch {
       setNotificationPermissionGranted(false);
+      setNotificationStatusNote('Could not check notification permission. You can retry in Settings.');
     } finally {
       setIsRequestingNotification(false);
     }
@@ -554,6 +599,16 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
                     </Text>
                   )}
                 </TouchableOpacity>
+                {notificationStatusNote && (
+                  <Text
+                    style={[
+                      styles.notificationCardBody,
+                      { marginTop: 10, marginBottom: 0, color: notificationPermissionGranted ? '#15803D' : '#64748B', fontWeight: '600' },
+                    ]}
+                  >
+                    {notificationStatusNote}
+                  </Text>
+                )}
               </View>
 
               {/* Summary of Setup */}
