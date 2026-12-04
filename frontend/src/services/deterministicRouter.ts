@@ -118,17 +118,21 @@ export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date
     }
   }
 
-  // 2. Relative day: "tomorrow at ..."
+  // 2. Relative day: "tomorrow at ...", "... tomorrow", or "at/till/until ..."
   let isTomorrow = false;
   let clockStr = trimmed;
-  if (trimmed.startsWith('tomorrow at ')) {
+  if (clockStr.endsWith(' tomorrow')) {
     isTomorrow = true;
-    clockStr = trimmed.replace('tomorrow at ', '').trim();
-  } else if (trimmed.startsWith('tomorrow ')) {
+    clockStr = clockStr.slice(0, -' tomorrow'.length).trim();
+  }
+  if (clockStr.startsWith('tomorrow at ')) {
     isTomorrow = true;
-    clockStr = trimmed.replace('tomorrow ', '').trim();
-  } else if (trimmed.startsWith('at ')) {
-    clockStr = trimmed.replace('at ', '').trim();
+    clockStr = clockStr.replace('tomorrow at ', '').trim();
+  } else if (clockStr.startsWith('tomorrow ')) {
+    isTomorrow = true;
+    clockStr = clockStr.replace('tomorrow ', '').trim();
+  } else if (/^(?:at|till|until)\s+/i.test(clockStr)) {
+    clockStr = clockStr.replace(/^(?:at|till|until)\s+/i, '').trim();
   }
 
   // Clock match: "7 PM", "7:30 pm", "19:00", "7am"
@@ -153,6 +157,15 @@ export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date
   }
   result.setHours(hours, minutes, 0, 0);
 
+  // If no AM/PM was specified for a 1..11 hour and today's AM has passed, prefer tonight's PM if still in the future
+  if (!isTomorrow && !meridiem && hours >= 1 && hours <= 11 && result.getTime() <= referenceTime.getTime()) {
+    const pmCandidate = new Date(result.getTime());
+    pmCandidate.setHours(hours + 12, minutes, 0, 0);
+    if (pmCandidate.getTime() > referenceTime.getTime()) {
+      return pmCandidate;
+    }
+  }
+
   // If time was today and already passed, default to tomorrow
   if (!isTomorrow && result.getTime() <= referenceTime.getTime()) {
     result.setDate(result.getDate() + 1);
@@ -173,12 +186,19 @@ export function parseReminderIntent(
   let createTitle: string | null = null;
   let createTimePart: string | null = null;
 
+  const timeExprPattern =
+    '(in\\s+(?:half\\s+(?:an\\s+)?hour|[a-z0-9\\s-]+?\\s+(?:minutes?|mins?|hours?|hrs?))|(?:tomorrow\\s+(?:at\\s+)?|at\\s+)\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?(?:\\s+tomorrow)?)';
+
   const timeOnlyMatch = text.match(
-    /^\s*(?:please\s+)?remind\s+me\s+(in\s+(?:half\s+(?:an\s+)?hour|[a-z0-9\s-]+?\s+(?:minutes?|mins?|hours?|hrs?))|(?:tomorrow\s+at|at)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*$/i
+    new RegExp(`^\\s*(?:please\\s+)?remind\\s+me\\s+${timeExprPattern}\\s*$`, 'i')
   );
 
   const timeFirstMatch = text.match(
-    /^\s*(?:please\s+)?remind\s+me\s+(in\s+(?:half\s+(?:an\s+)?hour|[a-z0-9\s-]+?\s+(?:minutes?|mins?|hours?|hrs?))|(?:tomorrow\s+at|at)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(?:(?:to|on|about|for)\s+)?(.+)$/i
+    new RegExp(`^\\s*(?:please\\s+)?remind\\s+me\\s+${timeExprPattern}\\s+(?:(?:to|on|about|for)\\s+)?(.+)$`, 'i')
+  );
+
+  const timerMatch = text.match(
+    /(?:^|\b)(?:set|start|create|have|add|need|want)?\s*(?:a\s+|an\s+)?(?:timer|alarm)\s+(?:for|till|until|at|in)\s+(.+)$/i
   );
 
   const fullCreateMatch = text.match(
@@ -191,6 +211,9 @@ export function parseReminderIntent(
   } else if (timeFirstMatch) {
     createTimePart = timeFirstMatch[1].trim();
     createTitle = timeFirstMatch[2].trim();
+  } else if (timerMatch && parseTargetTime(timerMatch[1].trim(), referenceTime)) {
+    createTimePart = timerMatch[1].trim();
+    createTitle = 'Timer';
   } else if (fullCreateMatch) {
     createTitle = fullCreateMatch[1].trim();
     createTimePart = fullCreateMatch[2].trim();

@@ -194,6 +194,19 @@ describe('DeterministicRouter (Client-Side Deterministic-First Engine)', () => {
       const noPrep = parseReminderIntent('remind me in 3 minutes test', fixedNow);
       expect(noPrep?.title).toBe('test');
       expect(noPrep?.targetDate.getTime()).toBe(fixedNow.getTime() + 3 * 60 * 1000);
+
+      const at9Tomorrow = parseReminderIntent('Remind me at 9 PM tomorrow', fixedNow);
+      expect(at9Tomorrow?.title).toBe('Reminder');
+      const expectedTomorrow9Pm = new Date(fixedNow.getTime());
+      expectedTomorrow9Pm.setDate(expectedTomorrow9Pm.getDate() + 1);
+      expectedTomorrow9Pm.setHours(21, 0, 0, 0);
+      expect(at9Tomorrow?.targetDate.getTime()).toBe(expectedTomorrow9Pm.getTime());
+
+      const eveningNow = new Date(2026, 11, 4, 20, 2, 0, 0); // 8:02 PM local
+      const timerTill830 = parseReminderIntent('I would like to have a timer till 8:30', eveningNow);
+      expect(timerTill830?.title).toBe('Timer');
+      const expected830Pm = new Date(2026, 11, 4, 20, 30, 0, 0);
+      expect(timerTill830?.targetDate.getTime()).toBe(expected830Pm.getTime());
     });
   });
 });
