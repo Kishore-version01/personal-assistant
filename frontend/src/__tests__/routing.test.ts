@@ -182,6 +182,18 @@ describe('DeterministicRouter (Client-Side Deterministic-First Engine)', () => {
       expect(intent).not.toBeNull();
       expect(intent?.title).toBe('test');
       expect(intent?.targetDate.getTime()).toBe(fixedNow.getTime() + 3 * 60 * 1000);
+
+      const timeOnlyWords = parseReminderIntent('remind me in three minutes', fixedNow);
+      expect(timeOnlyWords?.title).toBe('Reminder');
+      expect(timeOnlyWords?.targetDate.getTime()).toBe(fixedNow.getTime() + 3 * 60 * 1000);
+
+      const timeOnlyDigits = parseReminderIntent('remind me in 3 minutes', fixedNow);
+      expect(timeOnlyDigits?.title).toBe('Reminder');
+      expect(timeOnlyDigits?.targetDate.getTime()).toBe(fixedNow.getTime() + 3 * 60 * 1000);
+
+      const noPrep = parseReminderIntent('remind me in 3 minutes test', fixedNow);
+      expect(noPrep?.title).toBe('test');
+      expect(noPrep?.targetDate.getTime()).toBe(fixedNow.getTime() + 3 * 60 * 1000);
     });
   });
 });

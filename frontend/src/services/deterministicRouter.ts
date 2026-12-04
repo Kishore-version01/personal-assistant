@@ -173,15 +173,22 @@ export function parseReminderIntent(
   let createTitle: string | null = null;
   let createTimePart: string | null = null;
 
+  const timeOnlyMatch = text.match(
+    /^\s*(?:please\s+)?remind\s+me\s+(in\s+(?:half\s+(?:an\s+)?hour|[a-z0-9\s-]+?\s+(?:minutes?|mins?|hours?|hrs?))|(?:tomorrow\s+at|at)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*$/i
+  );
+
   const timeFirstMatch = text.match(
-    /^\s*(?:please\s+)?remind\s+me\s+(in\s+(?:half\s+(?:an\s+)?hour|[a-z0-9\s-]+?\s+(?:minutes?|mins?|hours?|hrs?))|(?:tomorrow\s+at|at)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(?:to|on|about|for)\s+(.+)$/i
+    /^\s*(?:please\s+)?remind\s+me\s+(in\s+(?:half\s+(?:an\s+)?hour|[a-z0-9\s-]+?\s+(?:minutes?|mins?|hours?|hrs?))|(?:tomorrow\s+at|at)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(?:(?:to|on|about|for)\s+)?(.+)$/i
   );
 
   const fullCreateMatch = text.match(
     /^\s*(?:please\s+)?remind\s+me(?:\s+to)?\s+(.+?)\s+(?:at|in|tomorrow\s+at)\s+(.+)$/i
   );
 
-  if (timeFirstMatch) {
+  if (timeOnlyMatch) {
+    createTimePart = timeOnlyMatch[1].trim();
+    createTitle = 'Reminder';
+  } else if (timeFirstMatch) {
     createTimePart = timeFirstMatch[1].trim();
     createTitle = timeFirstMatch[2].trim();
   } else if (fullCreateMatch) {
