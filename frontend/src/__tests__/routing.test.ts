@@ -253,5 +253,59 @@ describe('DeterministicRouter (Client-Side Deterministic-First Engine)', () => {
         new Date(fixedNow.getTime() + 15 * 60 * 1000)
       );
     });
+
+    it('handles trailing punctuation, polite prefixes, set-a-reminder, and at/in inside titles', async () => {
+      const punctuated = parseReminderIntent('Can you remind me in 3 minutes.', fixedNow);
+      expect(punctuated?.title).toBe('Reminder');
+      expect(punctuated?.targetDate.getTime()).toBe(fixedNow.getTime() + 3 * 60 * 1000);
+
+      const setReminder = parseReminderIntent('Set a reminder for 7 PM to take meds!', fixedNow);
+      expect(setReminder?.title).toBe('take meds');
+      expect(setReminder?.targetDate.getHours()).toBe(19);
+
+      const cafe = parseReminderIntent('Remind me to meet at cafe at 5 PM', fixedNow);
+      expect(cafe?.title).toBe('meet at cafe');
+      expect(cafe?.targetDate.getHours()).toBe(17);
+
+      const twentyFive = parseTargetTime('in twenty five minutes.', fixedNow);
+      expect(twentyFive?.getTime()).toBe(fixedNow.getTime() + 25 * 60 * 1000);
+
+      const halfPast = parseTargetTime('half past 8 pm', fixedNow);
+      expect(halfPast?.getHours()).toBe(20);
+      expect(halfPast?.getMinutes()).toBe(30);
+
+      const quarterTo = parseTargetTime('quarter to 9 am', fixedNow);
+      expect(quarterTo?.getHours()).toBe(8);
+      expect(quarterTo?.getMinutes()).toBe(45);
+
+      const oclock = parseTargetTime("9 o'clock tonight", fixedNow);
+      expect(oclock?.getHours()).toBe(21);
+    });
+
+    it('supports memory without "that", forget memory, move reschedule, and cancel all reminders', async () => {
+      const memSave = await router.routeAndExecute('Remember I prefer green tea.', fixedNow);
+      expect(memSave.handled).toBe(true);
+      expect(memSave.action).toBe('create_memory');
+
+      const memForget = await router.routeAndExecute('Forget green tea', fixedNow);
+      expect(memForget.handled).toBe(true);
+      expect(memForget.action).toBe('delete_memory');
+
+      const r1 = await reminderRepo.create({
+        title: 'Gym',
+        scheduled_at: new Date(fixedNow.getTime() + 60 * 60 * 1000).toISOString(),
+      });
+      mockScheduler.rescheduleReminder = jest.fn().mockResolvedValue({ success: true });
+      const moveRes = await router.routeAndExecute('Move Gym to 8 PM', fixedNow);
+      expect(moveRes.handled).toBe(true);
+      expect(moveRes.action).toBe('reschedule_reminder');
+      expect(mockScheduler.rescheduleReminder).toHaveBeenCalledWith(r1.id, expect.any(Date));
+
+      const cancelAll = await router.routeAndExecute('Clear all reminders', fixedNow);
+      expect(cancelAll.handled).toBe(true);
+      expect(cancelAll.action).toBe('cancel_all_reminders');
+      const remaining = await reminderRepo.getActiveReminders();
+      expect(remaining.length).toBe(0);
+    });
   });
 });

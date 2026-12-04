@@ -19,32 +19,43 @@ export interface RouterContext {
   now?: Date;
 }
 
-/**
- * Deterministic regex patterns for local intent classification.
- */
-const REMINDER_CREATE_REGEX =
-  /^\s*(?:please\s+)?remind\s+me(?:\s+to)?\s+(.+?)(?:\s+(?:at|in|tomorrow\s+at)\s+(.+))?\s*$/i;
+function stripPolitePrefix(text: string): string {
+  return text
+    .trim()
+    .replace(/^(?:(?:hey|hi|ok(?:ay)?|please|can\s+you|could\s+you|would\s+you|will\s+you)\s*,?\s*)+/i, '')
+    .trim();
+}
+
+function stripTrailingPunctuation(text: string): string {
+  return text.trim().replace(/[.!?]+$/, '').trim();
+}
 
 const REMINDER_LIST_REGEX =
-  /^\s*(?:please\s+)?(?:show|list|get|what\s+are)\s+(?:all\s+)?(?:my\s+)?reminders\s*\??\s*$/i;
+  /^(?:(?:show|list|get|what\s+are|what\s+do\s+i\s+have\s+in)\s+(?:all\s+)?(?:my\s+)?reminders|what\s+reminders\s+do\s+i\s+have|my\s+reminders)\s*\??$/i;
+
+const REMINDER_CANCEL_ALL_REGEX =
+  /^(?:cancel|delete|remove|clear)\s+(?:all\s+)?(?:my\s+)?reminders?$/i;
 
 const REMINDER_CANCEL_REGEX =
-  /^\s*(?:please\s+)?(?:cancel|delete|remove)\s+(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+(.+)\s*$/i;
+  /^(?:(?:cancel|delete|remove)\s+(?:(?:my|the)\s+)?(?:reminder|timer|alarm)(?:\s+for|\s+called|\s+to|\s+named)?\s+(.+)|(?:cancel|delete|remove)\s+(?:(?:my|the)\s+)?(.+?)\s+(?:reminder|timer|alarm))$/i;
 
 const REMINDER_SNOOZE_REGEX =
-  /^\s*(?:please\s+)?snooze\s+(?:(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+)?(.+?)\s+(?:for\s+)?([a-z0-9-]+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\s*$/i;
+  /^snooze\s+(?:(?:the\s+)?(?:reminder|timer|alarm)(?:\s+for|\s+called|\s+to|\s+named)?\s+)?(.+?)\s+(?:for\s+)?([a-z0-9\s-]+?)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)$/i;
 
 const REMINDER_RESCHEDULE_REGEX =
-  /^\s*(?:please\s+)?reschedule\s+(?:(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+)?(.+?)\s+to\s+(.+)\s*$/i;
+  /^(?:reschedule|move|push|change)\s+(?:(?:the\s+)?(?:reminder|timer|alarm)(?:\s+for|\s+called|\s+to|\s+named)?\s+)?(.+?)\s+(?:to|for)\s+(.+)$/i;
 
 const MEMORY_REMEMBER_REGEX =
-  /^\s*(?:please\s+)?(?:remember\s+that|remember:|note\s+that|keep\s+in\s+mind\s+that)\s+(.+)\s*$/i;
+  /^(?:(?:remember\s+that|remember:|note\s+that|keep\s+in\s+mind\s+that|save\s+(?:this\s+)?note:?)\s+(.+)|remember\s+(?!to\b)(.+))$/i;
+
+const MEMORY_FORGET_REGEX =
+  /^(?:forget\s+(?:that\s+)?|(?:delete|remove)\s+(?:the\s+)?memory(?:\s+about|\s+for|\s+that)?\s+)(.+)$/i;
 
 const MEMORY_LIST_REGEX =
-  /^\s*(?:please\s+)?(?:what\s+do\s+you\s+remember|show\s+memories|list\s+memories|what\s+are\s+my\s+memories)\s*\??\s*$/i;
+  /^(?:what\s+do\s+you\s+remember|show\s+memories|list\s+memories|what\s+are\s+my\s+memories)\s*\??$/i;
 
 const HELP_REGEX =
-  /^\s*(?:help|who\s+are\s+you|what\s+can\s+you\s+do|capabilities)\s*\??\s*$/i;
+  /^(?:help|who\s+are\s+you|what\s+can\s+you\s+do|capabilities)\s*\??$/i;
 
 const NUMBER_WORDS: Record<string, number> = {
   a: 1,
@@ -83,7 +94,33 @@ export function parseNumberToken(raw: string): number | null {
   if (/^\d+(?:\.\d+)?$/.test(clean)) {
     return parseFloat(clean);
   }
-  return NUMBER_WORDS[clean] ?? null;
+  if (NUMBER_WORDS[clean] !== undefined) {
+    return NUMBER_WORDS[clean];
+  }
+  // Support "two and a half" / "1 and a half"
+  const halfMatch = clean.match(/^(.+?)\s+and\s+(?:a\s+)?half$/);
+  if (halfMatch) {
+    const base = parseNumberToken(halfMatch[1]);
+    if (base !== null) {
+      return base + 0.5;
+    }
+  }
+  // Support two-word tens + ones: "twenty five", "thirty-five", etc.
+  const compoundMatch = clean.match(/^(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(one|two|three|four|five|six|seven|eight|nine)$/);
+  if (compoundMatch) {
+    const tensMap: Record<string, number> = {
+      twenty: 20,
+      thirty: 30,
+      forty: 40,
+      fifty: 50,
+      sixty: 60,
+      seventy: 70,
+      eighty: 80,
+      ninety: 90,
+    };
+    return tensMap[compoundMatch[1]] + NUMBER_WORDS[compoundMatch[2]];
+  }
+  return null;
 }
 
 const WEEKDAY_NAMES: Record<string, number> = {
@@ -113,7 +150,7 @@ const WEEKDAY_NAMES: Record<string, number> = {
  * - "tomorrow at 9 AM", "9 PM tomorrow", "next Monday at 9 AM"
  */
 export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date()): Date | null {
-  const trimmed = timeExpr.trim().toLowerCase();
+  const trimmed = stripTrailingPunctuation(timeExpr).toLowerCase();
 
   // 0. "in half an hour" / "half an hour"
   if (/^(?:in\s+)?half\s+(?:an\s+)?hour$/i.test(trimmed)) {
@@ -122,10 +159,10 @@ export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date
     return result;
   }
 
-  // 1. Relative durations (single or compound): "in 1 hour and 30 minutes", "in 1h 30m", "in 30 seconds", "in 2 days"
+  // 1. Relative durations (single or compound): "in 1 hour and 30 minutes", "in twenty five minutes", "in 2 and a half hours"
   const relBody = trimmed.replace(/^in\s+/i, '').trim();
   const unitTokenRegex =
-    /([a-z0-9.-]+(?:\s+five)?)\s*(days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?=\s|$|,|and)/gi;
+    /((?:[a-z0-9.-]+\s+and\s+(?:a\s+)?half)|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(?:one|two|three|four|five|six|seven|eight|nine))|[a-z0-9.-]+)\s*(days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?=\s|$|,|and)/gi;
   const relMatches = Array.from(relBody.matchAll(unitTokenRegex));
   if (relMatches.length > 0) {
     const leftover = relBody
@@ -159,10 +196,11 @@ export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date
     }
   }
 
-  // 2. Relative day / weekday: "tomorrow at ...", "... tomorrow", "next Monday at ...", or "at/till/until ..."
+  // 2. Relative day / weekday: "tomorrow at ...", "... tomorrow", "next Monday at ...", "this evening at 7", etc.
   let isTomorrow = false;
   let targetWeekday: number | null = null;
   let forceNextWeek = false;
+  let forcedMeridiem: 'am' | 'pm' | null = null;
   let clockStr = trimmed;
 
   if (clockStr.endsWith(' tomorrow')) {
@@ -186,31 +224,66 @@ export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date
     }
   }
 
-  if (/^(?:at|till|until)\s+/i.test(clockStr)) {
-    clockStr = clockStr.replace(/^(?:at|till|until)\s+/i, '').trim();
+  // Time-of-day qualifiers: "tonight", "this evening", "in the morning", "in the evening", "at night"
+  if (/\b(?:tonight|this\s+evening|in\s+the\s+evening|in\s+the\s+afternoon|at\s+night)\b/i.test(clockStr)) {
+    forcedMeridiem = 'pm';
+    clockStr = clockStr
+      .replace(/\b(?:tonight|this\s+evening|in\s+the\s+evening|in\s+the\s+afternoon|at\s+night)\b/gi, '')
+      .trim();
+  } else if (/\b(?:this\s+morning|in\s+the\s+morning)\b/i.test(clockStr)) {
+    forcedMeridiem = 'am';
+    clockStr = clockStr.replace(/\b(?:this\s+morning|in\s+the\s+morning)\b/gi, '').trim();
   }
 
-  // Named clock times: "noon", "midnight"
+  if (/^(?:at|for|till|until)\s+/i.test(clockStr)) {
+    clockStr = clockStr.replace(/^(?:at|for|till|until)\s+/i, '').trim();
+  }
+
+  // Named & colloquial clock times: "noon", "midnight", "half past 8", "quarter past 7", "quarter to 9", "9 o'clock", "8 30"
   let hours: number;
   let minutes = 0;
-  let meridiem: string | null = null;
+  let meridiem: string | null = forcedMeridiem;
 
+  const colloquialMatch = clockStr.match(/^(half\s+past|quarter\s+past|quarter\s+to)\s+(\d{1,2})(?:\s*(am|pm))?$/i);
   if (clockStr === 'noon') {
     hours = 12;
     meridiem = 'pm';
   } else if (clockStr === 'midnight') {
     hours = 0;
     meridiem = 'am';
+  } else if (colloquialMatch) {
+    const kind = colloquialMatch[1].toLowerCase().replace(/\s+/g, ' ');
+    let h = parseInt(colloquialMatch[2], 10);
+    if (colloquialMatch[3]) {
+      meridiem = colloquialMatch[3].toLowerCase();
+    }
+    if (kind === 'half past') {
+      minutes = 30;
+    } else if (kind === 'quarter past') {
+      minutes = 15;
+    } else {
+      // quarter to H -> (H - 1):45
+      h = h === 1 ? 12 : h === 0 ? 23 : h - 1;
+      minutes = 45;
+    }
+    hours = h;
+    if (meridiem === 'pm' && hours < 12) hours += 12;
+    else if (meridiem === 'am' && hours === 12) hours = 0;
   } else {
-    // Clock match: "7 PM", "7:30 pm", "19:00", "7am"
-    const clockMatch = clockStr.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+    // Strip "o'clock" / "oclock" and allow "8 30" (space) as well as "8:30"
+    const normalizedClock = clockStr.replace(/\s*o['’]?clock\b/i, '').trim();
+    const clockMatch = normalizedClock.match(/^(\d{1,2})(?:(?::|\s+)(\d{2}))?\s*(am|pm)?$/i);
     if (!clockMatch) {
       return null;
     }
 
     hours = parseInt(clockMatch[1], 10);
     minutes = clockMatch[2] ? parseInt(clockMatch[2], 10) : 0;
-    meridiem = clockMatch[3] ? clockMatch[3].toLowerCase() : null;
+    meridiem = clockMatch[3] ? clockMatch[3].toLowerCase() : forcedMeridiem;
+
+    if (hours > 23 || minutes > 59) {
+      return null;
+    }
 
     if (meridiem === 'pm' && hours < 12) {
       hours += 12;
@@ -269,26 +342,36 @@ export function parseReminderIntent(
   text: string,
   referenceTime: Date = new Date()
 ): ParsedReminderIntent | null {
+  const cleaned = stripTrailingPunctuation(stripPolitePrefix(text));
+  if (!cleaned) {
+    return null;
+  }
+
+  // Normalize "set/add/create/make a reminder (for/to) ..." -> "remind me ..."
+  let normalized = cleaned;
+  const setReminderMatch = cleaned.match(
+    /^(?:set|add|create|make)\s+(?:a\s+|an\s+)?reminder\s+(.+)$/i
+  );
+  if (setReminderMatch) {
+    normalized = `remind me ${setReminderMatch[1].trim()}`;
+  }
+
   let createTitle: string | null = null;
   let createTimePart: string | null = null;
 
   const timeExprPattern =
-    '(in\\s+(?:half\\s+(?:an\\s+)?hour|(?:[a-z0-9.-]+\\s+(?:days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?:\\s+(?:and\\s+)?[a-z0-9.-]+\\s+(?:days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s))*))|(?:tomorrow\\s+(?:at\\s+)?|at\\s+)(?:noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?)(?:\\s+tomorrow)?|(?:(?:next|this|on)\\s+)?(?:sunday|sun|monday|mon|tuesday|tue|tues|wednesday|wed|thursday|thu|thur|thurs|friday|fri|saturday|sat)(?:\\s+(?:at\\s+)?(?:noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?))?)';
+    '(in\\s+(?:half\\s+(?:an\\s+)?hour|(?:[a-z0-9.-]+(?:\\s+and\\s+(?:a\\s+)?half|\\s+(?:one|two|three|four|five|six|seven|eight|nine))?\\s+(?:days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?:\\s+(?:and\\s+)?[a-z0-9.-]+(?:\\s+and\\s+(?:a\\s+)?half|\\s+(?:one|two|three|four|five|six|seven|eight|nine))?\\s+(?:days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s))*))|(?:tomorrow\\s+(?:at\\s+)?|(?:at|for)\\s+)(?:half\\s+past\\s+\\d{1,2}|quarter\\s+(?:past|to)\\s+\\d{1,2}|noon|midnight|\\d{1,2}(?:(?::|\\s+)\\d{2})?\\s*(?:o[\'’]?clock)?\\s*(?:am|pm)?)(?:\\s+(?:tomorrow|tonight|this\\s+evening|this\\s+morning|in\\s+the\\s+morning|in\\s+the\\s+evening|in\\s+the\\s+afternoon|at\\s+night))?|(?:(?:next|this|on)\\s+)?(?:sunday|sun|monday|mon|tuesday|tue|tues|wednesday|wed|thursday|thu|thur|thurs|friday|fri|saturday|sat)(?:\\s+(?:at\\s+)?(?:noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?))?)';
 
-  const timeOnlyMatch = text.match(
-    new RegExp(`^\\s*(?:please\\s+)?remind\\s+me\\s+${timeExprPattern}\\s*$`, 'i')
+  const timeOnlyMatch = normalized.match(
+    new RegExp(`^remind\\s+me\\s+${timeExprPattern}$`, 'i')
   );
 
-  const timeFirstMatch = text.match(
-    new RegExp(`^\\s*(?:please\\s+)?remind\\s+me\\s+${timeExprPattern}\\s+(?:(?:to|on|about|for)\\s+)?(.+)$`, 'i')
+  const timeFirstMatch = normalized.match(
+    new RegExp(`^remind\\s+me\\s+${timeExprPattern}\\s+(?:(?:to|on|about|for)\\s+)?(.+)$`, 'i')
   );
 
-  const timerMatch = text.match(
+  const timerMatch = normalized.match(
     /(?:^|\b)(?:set|start|create|have|add|need|want)?\s*(?:a\s+|an\s+)?(?:timer|alarm)\s+(?:for|till|until|at|in)\s+(.+)$/i
-  );
-
-  const fullCreateMatch = text.match(
-    /^\s*(?:please\s+)?remind\s+me(?:\s+to)?\s+(.+?)\s+(?:at|in|tomorrow\s+at)\s+(.+)$/i
   );
 
   if (timeOnlyMatch) {
@@ -300,17 +383,40 @@ export function parseReminderIntent(
   } else if (timerMatch && parseTargetTime(timerMatch[1].trim(), referenceTime)) {
     createTimePart = timerMatch[1].trim();
     createTitle = 'Timer';
-  } else if (fullCreateMatch) {
-    createTitle = fullCreateMatch[1].trim();
-    createTimePart = fullCreateMatch[2].trim();
   } else {
-    const simpleCreateMatch = text.match(/^\s*(?:please\s+)?remind\s+me(?:\s+to)?\s+(.+)$/i);
+    // Scan rightmost valid time separator ("at", "in", "tomorrow at", "for", "on")
+    // so titles containing "at" or "in" (e.g. "meet at cafe at 5 PM") stay intact.
+    const bodyMatch = normalized.match(/^remind\s+me(?:\s+(?:to|for|about))?\s+(.+)$/i);
     if (
-      simpleCreateMatch &&
-      !REMINDER_LIST_REGEX.test(text) &&
-      !REMINDER_CANCEL_REGEX.test(text)
+      bodyMatch &&
+      !REMINDER_LIST_REGEX.test(cleaned) &&
+      !REMINDER_CANCEL_REGEX.test(cleaned) &&
+      !REMINDER_CANCEL_ALL_REGEX.test(cleaned)
     ) {
-      createTitle = simpleCreateMatch[1].trim();
+      const body = bodyMatch[1].trim();
+      const sepRegex = /\s+(tomorrow\s+at|tomorrow|at|in|for|on)\s+/gi;
+      const seps = Array.from(body.matchAll(sepRegex));
+      for (let i = seps.length - 1; i >= 0; i--) {
+        const sep = seps[i];
+        const idx = sep.index ?? 0;
+        const keyword = sep[1].toLowerCase();
+        const candidateTitle = body.slice(0, idx).trim();
+        const rawSuffix = body.slice(idx + sep[0].length).trim();
+        const candidateTime =
+          keyword === 'tomorrow at' || keyword === 'tomorrow'
+            ? `${keyword} ${rawSuffix}`
+            : keyword === 'in'
+            ? `in ${rawSuffix}`
+            : rawSuffix;
+        if (candidateTitle && parseTargetTime(candidateTime, referenceTime)) {
+          createTitle = candidateTitle;
+          createTimePart = candidateTime;
+          break;
+        }
+      }
+      if (!createTitle) {
+        createTitle = body;
+      }
     }
   }
 
@@ -349,7 +455,16 @@ export class DeterministicRouter {
    * executes the local action and returns a formatted response.
    */
   async routeAndExecute(query: string, referenceTime = new Date()): Promise<DeterministicRouteResult> {
-    const text = query.trim();
+    const rawText = query.trim();
+    if (!rawText) {
+      return {
+        handled: true,
+        route: 'deterministic',
+        response: 'Please enter a message or command.',
+      };
+    }
+
+    const text = stripTrailingPunctuation(stripPolitePrefix(rawText));
     if (!text) {
       return {
         handled: true,
@@ -404,10 +519,47 @@ export class DeterministicRouter {
       }
     }
 
+    // --- 3a. Cancel All Reminders ---
+    if (REMINDER_CANCEL_ALL_REGEX.test(text)) {
+      try {
+        const active = await this.reminderRepo.getActiveReminders();
+        if (active.length === 0) {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'cancel_all_reminders',
+            response: 'You have no active reminders to cancel.',
+          };
+        }
+        for (const r of active) {
+          await this.scheduler.cancelReminder(r.id);
+          await this.reminderRepo.update(r.id, {
+            status: 'cancelled',
+            notification_id: null,
+          });
+        }
+        return {
+          handled: true,
+          route: 'deterministic',
+          action: 'cancel_all_reminders',
+          response: `Cancelled all ${active.length} active reminder(s).`,
+        };
+      } catch (err) {
+        return {
+          handled: true,
+          route: 'deterministic',
+          action: 'cancel_all_reminders',
+          error: String(err),
+          response: `Error cancelling reminders: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+
     // --- 3. Cancel Reminder ---
     const cancelMatch = text.match(REMINDER_CANCEL_REGEX);
     if (cancelMatch) {
-      const target = cancelMatch[1].trim().toLowerCase();
+      const targetRaw = (cancelMatch[1] || cancelMatch[2] || '').trim();
+      const target = targetRaw.toLowerCase();
       try {
         const active = await this.reminderRepo.getActiveReminders();
         const found = active.find(
@@ -678,7 +830,7 @@ export class DeterministicRouter {
     // --- 5. Remember Fact / Preference ---
     const rememberMatch = text.match(MEMORY_REMEMBER_REGEX);
     if (rememberMatch) {
-      const fact = rememberMatch[1].trim();
+      const fact = (rememberMatch[1] || rememberMatch[2] || '').trim();
       try {
         await this.memoryRepo.create({
           memory_type: 'fact',
@@ -696,6 +848,45 @@ export class DeterministicRouter {
           route: 'deterministic',
           error: 'Failed to save memory to local database.',
           response: 'Could not save to local memory.',
+        };
+      }
+    }
+
+    // --- 5b. Forget / Delete Memory ---
+    const forgetMatch = text.match(MEMORY_FORGET_REGEX);
+    if (forgetMatch) {
+      const targetRaw = forgetMatch[1].trim();
+      const target = targetRaw.toLowerCase();
+      try {
+        const memories = await this.memoryRepo.list();
+        const found = memories.find(
+          (m) =>
+            m.id.toLowerCase() === target ||
+            m.content.toLowerCase().includes(target) ||
+            target.includes(m.content.toLowerCase())
+        );
+        if (!found) {
+          return {
+            handled: true,
+            route: 'deterministic',
+            action: 'delete_memory',
+            response: `No saved memory found matching "${targetRaw}".`,
+          };
+        }
+        await this.memoryRepo.delete(found.id);
+        return {
+          handled: true,
+          route: 'deterministic',
+          action: 'delete_memory',
+          response: `Deleted local memory: "${found.content}".`,
+        };
+      } catch (err) {
+        return {
+          handled: true,
+          route: 'deterministic',
+          action: 'delete_memory',
+          error: String(err),
+          response: 'Could not delete from local memories database.',
         };
       }
     }
