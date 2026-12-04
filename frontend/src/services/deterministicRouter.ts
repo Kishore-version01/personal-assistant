@@ -46,27 +46,76 @@ const MEMORY_LIST_REGEX =
 const HELP_REGEX =
   /^\s*(?:help|who\s+are\s+you|what\s+can\s+you\s+do|capabilities)\s*\??\s*$/i;
 
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1,
+  an: 1,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  'forty-five': 45,
+  'forty five': 45,
+  fifty: 50,
+  sixty: 60,
+  ninety: 90,
+};
+
+function parseNumberToken(raw: string): number | null {
+  const clean = raw.trim().toLowerCase();
+  if (/^\d+$/.test(clean)) {
+    return parseInt(clean, 10);
+  }
+  return NUMBER_WORDS[clean] ?? null;
+}
+
 /**
  * Parses time expressions such as:
- * - "in 15 minutes", "in 2 hours", "in 30 mins"
+ * - "in 15 minutes", "in three minutes", "in 2 hours", "in 30 mins"
  * - "at 7 PM", "at 7:30 am", "at 14:00"
  * - "tomorrow at 9 AM"
  */
 export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date()): Date | null {
   const trimmed = timeExpr.trim().toLowerCase();
 
-  // 1. Relative duration: "in X minutes/hours"
-  const relMatch = trimmed.match(/^(?:in\s+)?(\d+)\s*(minutes?|mins?|hours?|hrs?)$/i);
-  if (relMatch) {
-    const amount = parseInt(relMatch[1], 10);
-    const unit = relMatch[2].toLowerCase();
+  // 0. "in half an hour" / "half an hour"
+  if (/^(?:in\s+)?half\s+(?:an\s+)?hour$/i.test(trimmed)) {
     const result = new Date(referenceTime.getTime());
-    if (unit.startsWith('h')) {
-      result.setHours(result.getHours() + amount);
-    } else {
-      result.setMinutes(result.getMinutes() + amount);
-    }
+    result.setMinutes(result.getMinutes() + 30);
     return result;
+  }
+
+  // 1. Relative duration: "in X minutes/hours" (supports digits and number words)
+  const relMatch = trimmed.match(/^(?:in\s+)?([a-z0-9\s-]+?)\s*(minutes?|mins?|hours?|hrs?)$/i);
+  if (relMatch) {
+    const amount = parseNumberToken(relMatch[1]);
+    if (amount !== null && amount > 0) {
+      const unit = relMatch[2].toLowerCase();
+      const result = new Date(referenceTime.getTime());
+      if (unit.startsWith('h')) {
+        result.setHours(result.getHours() + amount);
+      } else {
+        result.setMinutes(result.getMinutes() + amount);
+      }
+      return result;
+    }
   }
 
   // 2. Relative day: "tomorrow at ..."
@@ -124,11 +173,18 @@ export function parseReminderIntent(
   let createTitle: string | null = null;
   let createTimePart: string | null = null;
 
+  const timeFirstMatch = text.match(
+    /^\s*(?:please\s+)?remind\s+me\s+(in\s+(?:half\s+(?:an\s+)?hour|[a-z0-9\s-]+?\s+(?:minutes?|mins?|hours?|hrs?))|(?:tomorrow\s+at|at)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(?:to|on|about|for)\s+(.+)$/i
+  );
+
   const fullCreateMatch = text.match(
     /^\s*(?:please\s+)?remind\s+me(?:\s+to)?\s+(.+?)\s+(?:at|in|tomorrow\s+at)\s+(.+)$/i
   );
 
-  if (fullCreateMatch) {
+  if (timeFirstMatch) {
+    createTimePart = timeFirstMatch[1].trim();
+    createTitle = timeFirstMatch[2].trim();
+  } else if (fullCreateMatch) {
     createTitle = fullCreateMatch[1].trim();
     createTimePart = fullCreateMatch[2].trim();
   } else {

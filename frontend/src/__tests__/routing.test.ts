@@ -14,7 +14,7 @@ jest.mock('expo-constants', () => ({
   ExecutionEnvironment: { Bare: 'bare', Standalone: 'standalone', StoreClient: 'storeClient' },
 }));
 
-import { DeterministicRouter, parseTargetTime } from '../services/deterministicRouter';
+import { DeterministicRouter, parseTargetTime, parseReminderIntent } from '../services/deterministicRouter';
 import { ReminderRepository } from '../db/repositories/reminderRepository';
 import { MemoryRepository } from '../db/repositories/memoryRepository';
 import { LocalNotificationScheduler } from '../services/localScheduler';
@@ -169,6 +169,19 @@ describe('DeterministicRouter (Client-Side Deterministic-First Engine)', () => {
 
       expect(result.handled).toBe(false);
       expect(result.route).toBe('escalate_to_ai');
+    });
+
+    it('parses word-based relative durations and time-first reminder phrasings', () => {
+      const threeMins = parseTargetTime('in three minutes', fixedNow);
+      expect(threeMins?.getTime()).toBe(fixedNow.getTime() + 3 * 60 * 1000);
+
+      const anHour = parseTargetTime('in an hour', fixedNow);
+      expect(anHour?.getTime()).toBe(fixedNow.getTime() + 60 * 60 * 1000);
+
+      const intent = parseReminderIntent('Remind me in three minutes on test', fixedNow);
+      expect(intent).not.toBeNull();
+      expect(intent?.title).toBe('test');
+      expect(intent?.targetDate.getTime()).toBe(fixedNow.getTime() + 3 * 60 * 1000);
     });
   });
 });
