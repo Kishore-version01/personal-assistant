@@ -32,7 +32,7 @@ const REMINDER_CANCEL_REGEX =
   /^\s*(?:please\s+)?(?:cancel|delete|remove)\s+(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+(.+)\s*$/i;
 
 const REMINDER_SNOOZE_REGEX =
-  /^\s*(?:please\s+)?snooze\s+(?:(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+)?(.+?)\s+(?:for\s+)?(\d+)\s*(minutes?|mins?|hours?|hrs?)\s*$/i;
+  /^\s*(?:please\s+)?snooze\s+(?:(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+)?(.+?)\s+(?:for\s+)?([a-z0-9-]+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\s*$/i;
 
 const REMINDER_RESCHEDULE_REGEX =
   /^\s*(?:please\s+)?reschedule\s+(?:(?:the\s+)?reminder(?:\s+for|\s+called|\s+to|\s+named)?\s+)?(.+?)\s+to\s+(.+)\s*$/i;
@@ -78,19 +78,39 @@ const NUMBER_WORDS: Record<string, number> = {
   ninety: 90,
 };
 
-function parseNumberToken(raw: string): number | null {
+export function parseNumberToken(raw: string): number | null {
   const clean = raw.trim().toLowerCase();
-  if (/^\d+$/.test(clean)) {
-    return parseInt(clean, 10);
+  if (/^\d+(?:\.\d+)?$/.test(clean)) {
+    return parseFloat(clean);
   }
   return NUMBER_WORDS[clean] ?? null;
 }
 
+const WEEKDAY_NAMES: Record<string, number> = {
+  sunday: 0,
+  sun: 0,
+  monday: 1,
+  mon: 1,
+  tuesday: 2,
+  tue: 2,
+  tues: 2,
+  wednesday: 3,
+  wed: 3,
+  thursday: 4,
+  thu: 4,
+  thur: 4,
+  thurs: 4,
+  friday: 5,
+  fri: 5,
+  saturday: 6,
+  sat: 6,
+};
+
 /**
  * Parses time expressions such as:
- * - "in 15 minutes", "in three minutes", "in 2 hours", "in 30 mins"
- * - "at 7 PM", "at 7:30 am", "at 14:00"
- * - "tomorrow at 9 AM"
+ * - "in 15 minutes", "in three minutes", "in 1 hour and 30 minutes", "in 30 seconds", "in 2 days"
+ * - "at 7 PM", "at 7:30 am", "at 14:00", "at noon", "at midnight"
+ * - "tomorrow at 9 AM", "9 PM tomorrow", "next Monday at 9 AM"
  */
 export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date()): Date | null {
   const trimmed = timeExpr.trim().toLowerCase();
@@ -102,25 +122,49 @@ export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date
     return result;
   }
 
-  // 1. Relative duration: "in X minutes/hours" (supports digits and number words)
-  const relMatch = trimmed.match(/^(?:in\s+)?([a-z0-9\s-]+?)\s*(minutes?|mins?|hours?|hrs?)$/i);
-  if (relMatch) {
-    const amount = parseNumberToken(relMatch[1]);
-    if (amount !== null && amount > 0) {
-      const unit = relMatch[2].toLowerCase();
-      const result = new Date(referenceTime.getTime());
-      if (unit.startsWith('h')) {
-        result.setHours(result.getHours() + amount);
-      } else {
-        result.setMinutes(result.getMinutes() + amount);
+  // 1. Relative durations (single or compound): "in 1 hour and 30 minutes", "in 1h 30m", "in 30 seconds", "in 2 days"
+  const relBody = trimmed.replace(/^in\s+/i, '').trim();
+  const unitTokenRegex =
+    /([a-z0-9.-]+(?:\s+five)?)\s*(days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?=\s|$|,|and)/gi;
+  const relMatches = Array.from(relBody.matchAll(unitTokenRegex));
+  if (relMatches.length > 0) {
+    const leftover = relBody
+      .replace(unitTokenRegex, '')
+      .replace(/\b(?:and|,)\b/gi, '')
+      .replace(/[,\s]+/g, '')
+      .trim();
+    if (leftover.length === 0) {
+      let totalSeconds = 0;
+      let valid = true;
+      for (const m of relMatches) {
+        const amount = parseNumberToken(m[1]);
+        if (amount === null || amount <= 0) {
+          valid = false;
+          break;
+        }
+        const u = m[2].toLowerCase();
+        if (u.startsWith('d')) {
+          totalSeconds += amount * 86400;
+        } else if (u.startsWith('h')) {
+          totalSeconds += amount * 3600;
+        } else if (u.startsWith('m')) {
+          totalSeconds += amount * 60;
+        } else {
+          totalSeconds += amount;
+        }
       }
-      return result;
+      if (valid && totalSeconds > 0) {
+        return new Date(referenceTime.getTime() + Math.round(totalSeconds * 1000));
+      }
     }
   }
 
-  // 2. Relative day: "tomorrow at ...", "... tomorrow", or "at/till/until ..."
+  // 2. Relative day / weekday: "tomorrow at ...", "... tomorrow", "next Monday at ...", or "at/till/until ..."
   let isTomorrow = false;
+  let targetWeekday: number | null = null;
+  let forceNextWeek = false;
   let clockStr = trimmed;
+
   if (clockStr.endsWith(' tomorrow')) {
     isTomorrow = true;
     clockStr = clockStr.slice(0, -' tomorrow'.length).trim();
@@ -131,27 +175,69 @@ export function parseTargetTime(timeExpr: string, referenceTime: Date = new Date
   } else if (clockStr.startsWith('tomorrow ')) {
     isTomorrow = true;
     clockStr = clockStr.replace('tomorrow ', '').trim();
-  } else if (/^(?:at|till|until)\s+/i.test(clockStr)) {
+  } else {
+    const weekdayMatch = clockStr.match(
+      /^(?:(next|this|on)\s+)?(sunday|sun|monday|mon|tuesday|tue|tues|wednesday|wed|thursday|thu|thur|thurs|friday|fri|saturday|sat)(?:\s+(?:at\s+)?(.+))?$/i
+    );
+    if (weekdayMatch) {
+      forceNextWeek = weekdayMatch[1]?.toLowerCase() === 'next';
+      targetWeekday = WEEKDAY_NAMES[weekdayMatch[2].toLowerCase()] ?? null;
+      clockStr = weekdayMatch[3]?.trim() || '9:00 am';
+    }
+  }
+
+  if (/^(?:at|till|until)\s+/i.test(clockStr)) {
     clockStr = clockStr.replace(/^(?:at|till|until)\s+/i, '').trim();
   }
 
-  // Clock match: "7 PM", "7:30 pm", "19:00", "7am"
-  const clockMatch = clockStr.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
-  if (!clockMatch) {
-    return null;
-  }
+  // Named clock times: "noon", "midnight"
+  let hours: number;
+  let minutes = 0;
+  let meridiem: string | null = null;
 
-  let hours = parseInt(clockMatch[1], 10);
-  const minutes = clockMatch[2] ? parseInt(clockMatch[2], 10) : 0;
-  const meridiem = clockMatch[3] ? clockMatch[3].toLowerCase() : null;
-
-  if (meridiem === 'pm' && hours < 12) {
-    hours += 12;
-  } else if (meridiem === 'am' && hours === 12) {
+  if (clockStr === 'noon') {
+    hours = 12;
+    meridiem = 'pm';
+  } else if (clockStr === 'midnight') {
     hours = 0;
+    meridiem = 'am';
+  } else {
+    // Clock match: "7 PM", "7:30 pm", "19:00", "7am"
+    const clockMatch = clockStr.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+    if (!clockMatch) {
+      return null;
+    }
+
+    hours = parseInt(clockMatch[1], 10);
+    minutes = clockMatch[2] ? parseInt(clockMatch[2], 10) : 0;
+    meridiem = clockMatch[3] ? clockMatch[3].toLowerCase() : null;
+
+    if (meridiem === 'pm' && hours < 12) {
+      hours += 12;
+    } else if (meridiem === 'am' && hours === 12) {
+      hours = 0;
+    }
   }
 
   const result = new Date(referenceTime.getTime());
+  if (targetWeekday !== null) {
+    const currentDay = result.getDay();
+    let deltaDays = (targetWeekday - currentDay + 7) % 7;
+    if (deltaDays === 0 && forceNextWeek) {
+      deltaDays = 7;
+    } else if (deltaDays === 0) {
+      // Check if today's time already passed
+      const candidate = new Date(result.getTime());
+      candidate.setHours(hours, minutes, 0, 0);
+      if (candidate.getTime() <= referenceTime.getTime()) {
+        deltaDays = 7;
+      }
+    }
+    result.setDate(result.getDate() + deltaDays);
+    result.setHours(hours, minutes, 0, 0);
+    return result;
+  }
+
   if (isTomorrow) {
     result.setDate(result.getDate() + 1);
   }
@@ -187,7 +273,7 @@ export function parseReminderIntent(
   let createTimePart: string | null = null;
 
   const timeExprPattern =
-    '(in\\s+(?:half\\s+(?:an\\s+)?hour|[a-z0-9\\s-]+?\\s+(?:minutes?|mins?|hours?|hrs?))|(?:tomorrow\\s+(?:at\\s+)?|at\\s+)\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?(?:\\s+tomorrow)?)';
+    '(in\\s+(?:half\\s+(?:an\\s+)?hour|(?:[a-z0-9.-]+\\s+(?:days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?:\\s+(?:and\\s+)?[a-z0-9.-]+\\s+(?:days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s))*))|(?:tomorrow\\s+(?:at\\s+)?|at\\s+)(?:noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?)(?:\\s+tomorrow)?|(?:(?:next|this|on)\\s+)?(?:sunday|sun|monday|mon|tuesday|tue|tues|wednesday|wed|thursday|thu|thur|thurs|friday|fri|saturday|sat)(?:\\s+(?:at\\s+)?(?:noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?))?)';
 
   const timeOnlyMatch = text.match(
     new RegExp(`^\\s*(?:please\\s+)?remind\\s+me\\s+${timeExprPattern}\\s*$`, 'i')
@@ -415,8 +501,17 @@ export class DeterministicRouter {
     const snoozeMatch = text.match(REMINDER_SNOOZE_REGEX);
     if (snoozeMatch) {
       const targetRaw = snoozeMatch[1].trim();
-      const amount = parseInt(snoozeMatch[2], 10);
+      const amount = parseNumberToken(snoozeMatch[2]);
       const unit = snoozeMatch[3].toLowerCase();
+
+      if (amount === null || amount <= 0) {
+        return {
+          handled: true,
+          route: 'deterministic',
+          action: 'snooze_reminder',
+          response: `Could not parse snooze duration "${snoozeMatch[2]} ${snoozeMatch[3]}".`,
+        };
+      }
 
       try {
         const resolved = await resolveReminderTarget(targetRaw, 'snooze');
@@ -433,6 +528,8 @@ export class DeterministicRouter {
         const newDate = new Date(referenceTime.getTime());
         if (unit.startsWith('h')) {
           newDate.setHours(newDate.getHours() + amount);
+        } else if (unit.startsWith('s')) {
+          newDate.setSeconds(newDate.getSeconds() + amount);
         } else {
           newDate.setMinutes(newDate.getMinutes() + amount);
         }

@@ -23,6 +23,8 @@ import { proposalExecutionService } from './src/services/proposalExecutionServic
 import { isOnboardingComplete } from './src/services/identityService';
 import { OnboardingScreen } from './src/screens/OnboardingScreen';
 import { DeviceLoginScreen } from './src/screens/DeviceLoginScreen';
+import { syncService } from './src/services/syncService';
+import { privacyPolicyService } from './src/services/privacyPolicy';
 
 export default function App() {
   const [isOnboarded, setIsOnboarded] = useState<boolean | null>(null);
@@ -58,6 +60,10 @@ export default function App() {
       try {
         await reminderReconciliationService.reconcile();
         await proposalExecutionService.recoverInterruptedProposals();
+        const isStrict = await privacyPolicyService.isStrictPrivacyModeEnabled();
+        if (!isStrict) {
+          await syncService.syncOnce();
+        }
       } catch {
         // Safe degraded handling
       }

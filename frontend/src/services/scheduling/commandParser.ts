@@ -12,7 +12,7 @@
  * 3. Never throws: Returns { ok: false, code, message }.
  */
 
-import { parseTargetTime } from '../deterministicRouter';
+import { parseTargetTime, parseNumberToken } from '../deterministicRouter';
 import { OffsetMinutesFn } from './time';
 
 export type DayScope = 'today' | 'tomorrow' | 'this_week';
@@ -51,8 +51,8 @@ export function parseScheduleCommand(
     return { ok: false, code: 'MISSING_TASK', message: 'Task name is required.' };
   }
 
-  // Match the duration clause: "for <N> <unit>"
-  const forRegex = /\bfor\s+(-?\d+(?:\.\d+)?)\s*(min|mins|minute|minutes|h|hr|hrs|hour|hours)\b/i;
+  // Match the duration clause: "for <N> <unit>" (digits or word numbers)
+  const forRegex = /\bfor\s+(-?[a-z0-9.-]+(?:\s+five)?)\s*(min|mins|minute|minutes|h|hr|hrs|hour|hours)\b/i;
   const match = forRegex.exec(afterSchedule);
 
   if (!match) {
@@ -68,10 +68,10 @@ export function parseScheduleCommand(
     return { ok: false, code: 'MISSING_TASK', message: 'Task name cannot be empty.' };
   }
 
-  const numVal = parseFloat(match[1]);
+  const numVal = parseNumberToken(match[1]);
   const unit = match[2].toLowerCase();
 
-  if (isNaN(numVal) || numVal <= 0) {
+  if (numVal === null || isNaN(numVal) || numVal <= 0) {
     return { ok: false, code: 'INVALID_DURATION', message: 'Duration must be a positive number.' };
   }
 

@@ -15,6 +15,7 @@ jest.mock('expo-constants', () => ({
 }));
 
 import { DeterministicRouter, parseTargetTime, parseReminderIntent } from '../services/deterministicRouter';
+import { parseScheduleCommand } from '../services/scheduling/commandParser';
 import { ReminderRepository } from '../db/repositories/reminderRepository';
 import { MemoryRepository } from '../db/repositories/memoryRepository';
 import { LocalNotificationScheduler } from '../services/localScheduler';
@@ -207,6 +208,50 @@ describe('DeterministicRouter (Client-Side Deterministic-First Engine)', () => {
       expect(timerTill830?.title).toBe('Timer');
       const expected830Pm = new Date(2026, 11, 4, 20, 30, 0, 0);
       expect(timerTill830?.targetDate.getTime()).toBe(expected830Pm.getTime());
+
+      // Compound durations, seconds, days, noon/midnight, weekdays
+      const compound = parseTargetTime('in 1 hour and 30 minutes', fixedNow);
+      expect(compound?.getTime()).toBe(fixedNow.getTime() + 90 * 60 * 1000);
+
+      const seconds = parseTargetTime('in 30 seconds', fixedNow);
+      expect(seconds?.getTime()).toBe(fixedNow.getTime() + 30 * 1000);
+
+      const days = parseTargetTime('in 2 days', fixedNow);
+      expect(days?.getTime()).toBe(fixedNow.getTime() + 2 * 86400 * 1000);
+
+      const noon = parseTargetTime('tomorrow at noon', fixedNow);
+      const expectedNoon = new Date(fixedNow.getTime());
+      expectedNoon.setDate(expectedNoon.getDate() + 1);
+      expectedNoon.setHours(12, 0, 0, 0);
+      expect(noon?.getTime()).toBe(expectedNoon.getTime());
+
+      const weekday = parseReminderIntent('Remind me next Monday at 9 AM to submit report', fixedNow);
+      expect(weekday?.title).toBe('submit report');
+      expect(weekday?.targetDate.getDay()).toBe(1);
+      expect(weekday?.targetDate.getHours()).toBe(9);
+
+      const schedWords = parseScheduleCommand('schedule Math for two hours', fixedNow.getTime());
+      expect(schedWords.ok).toBe(true);
+      if (schedWords.ok) {
+        expect(schedWords.taskName).toBe('Math');
+        expect(schedWords.targetDurationMins).toBe(120);
+      }
+    });
+
+    it('supports word numbers in snooze command', async () => {
+      const created = await reminderRepo.create({
+        title: 'Study',
+        scheduled_at: new Date(fixedNow.getTime() + 5 * 60 * 1000).toISOString(),
+      });
+      mockScheduler.rescheduleReminder = jest.fn().mockResolvedValue({ success: true });
+
+      const res = await router.routeAndExecute('Snooze Study for fifteen minutes', fixedNow);
+      expect(res.handled).toBe(true);
+      expect(res.action).toBe('snooze_reminder');
+      expect(mockScheduler.rescheduleReminder).toHaveBeenCalledWith(
+        created.id,
+        new Date(fixedNow.getTime() + 15 * 60 * 1000)
+      );
     });
   });
 });
