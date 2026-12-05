@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1035615172244",
+    "project_id": "test-90493",
+    "storage_bucket": "test-90493.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1035615172244:android:ae3c083f54beaa2afd6681",
+        "android_client_info": {
+          "package_name": "com.personalai.assistant"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB6UlzuuhGmNtOaoQ3aE12CM2Ycs8_OXs4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
