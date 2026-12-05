@@ -16,6 +16,8 @@ def create_supabase_client(url: str, key: str) -> Any:
     failures seen when ``postgrest-py`` reuses or opens HTTP/2 streams against
     Supabase/Cloudflare edge proxies in long-running scheduler workers.
     """
+    clean_url = url.strip()
+    clean_key = "".join(key.split())
     limits = httpx.Limits(max_keepalive_connections=10, keepalive_expiry=30.0)
     transport = httpx.HTTPTransport(http2=False, retries=1, limits=limits)
     http_client = httpx.Client(
@@ -25,4 +27,4 @@ def create_supabase_client(url: str, key: str) -> Any:
         transport=transport,
     )
     options = SyncClientOptions(httpx_client=http_client)
-    return supabase.create_client(url, key, options=options)
+    return supabase.create_client(clean_url, clean_key, options=options)

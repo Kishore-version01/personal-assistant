@@ -437,10 +437,7 @@ export function ChatScreen({ onOpenSettings }: ChatScreenProps) {
 
               // Find associated proposal if this is an assistant message
               const matchedProposal = !isUser
-                ? proposals.find((p) => p.message_id === item.id) ||
-                  (index === messages.length - 1 && proposals.length > 0 && !proposals.find(p => p.message_id)
-                    ? proposals[proposals.length - 1]
-                    : undefined)
+                ? proposals.find((p) => p.message_id === item.id)
                 : undefined;
 
               return (

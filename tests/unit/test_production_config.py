@@ -165,11 +165,13 @@ def test_run_worker_starts_and_stops_cleanly(monkeypatch):
 def test_create_supabase_client_disables_http2():
     from cloud.db.supabase_client import create_supabase_client
 
-    client = create_supabase_client("https://example.supabase.co", "dummy-key")
+    client = create_supabase_client("  https://example.supabase.co  ", "sb_secret_abc\ndef  ")
     http_client = client.options.httpx_client
     assert http_client is not None
     assert http_client._transport._pool._http2 is False
     assert client.postgrest.session is http_client
+    assert client.supabase_key == "sb_secret_abcdef"
+    assert str(client.supabase_url) == "https://example.supabase.co/"
 
 
 def test_get_session_repository_caches_supabase_instance(monkeypatch):

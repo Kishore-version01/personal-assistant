@@ -56,6 +56,7 @@ class SupabaseSessionRepository(SessionRepository):
         msg = str(error)
         # Redact potential JWT or secret tokens
         msg = re.sub(r"ey[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "[REDACTED_JWT]", msg)
+        msg = re.sub(r"sb_(?:secret|publishable)_[A-Za-z0-9_\s-]+", "[REDACTED_SB_KEY]", msg)
         # Redact url credentials if present
         msg = re.sub(r"://[^:]+:[^@]+@", "://[REDACTED_CREDS]@", msg)
         return msg
