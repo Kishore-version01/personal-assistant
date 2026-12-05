@@ -144,19 +144,10 @@ export class ChatPipelineService {
 
         // Link proposal with assistant message
         const updatedProposal = await this.proposalRepo.update(proposal.id, {
-          // Keep updated
+          message_id: assistantMessage.id,
         });
-        if (updatedProposal) {
-          await this.proposalRepo.transitionStatus(
-            proposal.id,
-            'pending_approval',
-            'pending_approval',
-            proposal.version,
-            { message_id: assistantMessage.id }
-          ).catch(() => {});
-        }
 
-        const freshProp = (await this.proposalRepo.getById(proposal.id)) ?? proposal;
+        const freshProp = updatedProposal ?? { ...proposal, message_id: assistantMessage.id };
 
         return {
           userMessage,

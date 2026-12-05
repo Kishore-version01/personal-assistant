@@ -268,6 +268,11 @@ export class ProposalRepository {
       params.push(data.feasibility_status);
     }
 
+    if (data.message_id !== undefined) {
+      updates.push('message_id = ?');
+      params.push(data.message_id);
+    }
+
     if (data.warnings !== undefined) {
       updates.push('warnings = ?');
       params.push(data.warnings ? JSON.stringify(data.warnings) : null);

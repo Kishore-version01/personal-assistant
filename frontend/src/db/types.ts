@@ -208,6 +208,7 @@ export interface CreateProposalInput {
 }
 
 export interface UpdateProposalInput {
+  message_id?: string | null;
   title?: string;
   description?: string;
   proposed_actions?: ProposedActionItem[];
