@@ -36,11 +36,11 @@ class SupabaseSessionRepository(SessionRepository):
             return
 
         url = supabase_url or os.getenv("SUPABASE_URL")
-        key = supabase_key or os.getenv("SUPABASE_KEY")
+        key = supabase_key or os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
 
         if not url or not key:
             raise RepositoryError(
-                "Supabase configuration missing: SUPABASE_URL and SUPABASE_KEY must be provided or set in environment."
+                "Supabase configuration missing: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_KEY) must be provided or set in environment."
             )
 
         try:

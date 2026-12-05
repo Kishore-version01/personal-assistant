@@ -1,5 +1,5 @@
 import { envConfig } from '../config/env';
-import { SecureCredentialStore, STORAGE_KEYS } from '../config/storage';
+import { AppConfigStore, CONFIG_KEYS, SecureCredentialStore, STORAGE_KEYS } from '../config/storage';
 import { LocalProposal, ProposedActionItem } from '../db';
 import { validateCloudUrl } from './connection';
 import { PrivacyPolicyService, privacyPolicyService } from './privacyPolicy';
@@ -118,8 +118,12 @@ export class CloudCommitClient {
   /**
    * Validates and returns the normalized backend base URL.
    */
-  getValidatedBaseUrl(): { isValid: boolean; normalizedUrl: string | null; error?: string } {
-    const rawUrl = this.explicitBaseUrl ?? envConfig.cloudApiBaseUrl;
+  getValidatedBaseUrl(overrideUrl?: string | null): {
+    isValid: boolean;
+    normalizedUrl: string | null;
+    error?: string;
+  } {
+    const rawUrl = overrideUrl ?? this.explicitBaseUrl ?? envConfig.cloudApiBaseUrl;
     if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
       return {
         isValid: false,
@@ -141,6 +145,30 @@ export class CloudCommitClient {
       isValid: true,
       normalizedUrl: validation.normalizedUrl,
     };
+  }
+
+  /**
+   * Resolves the backend base URL from explicit options, AppConfigStore, or envConfig.
+   */
+  async resolveValidatedBaseUrl(): Promise<{
+    isValid: boolean;
+    normalizedUrl: string | null;
+    error?: string;
+  }> {
+    if (this.explicitBaseUrl !== undefined) {
+      return this.getValidatedBaseUrl(this.explicitBaseUrl);
+    }
+
+    let rawUrl: string | null = null;
+    try {
+      const storedUrl = await AppConfigStore.getItem(CONFIG_KEYS.CLOUD_API_BASE_URL);
+      if (storedUrl && storedUrl.trim().length > 0) {
+        rawUrl = storedUrl.trim();
+      }
+    } catch {
+      // Ignore storage read error and fall back to envConfig
+    }
+    return this.getValidatedBaseUrl(rawUrl ?? envConfig.cloudApiBaseUrl);
   }
 
   /**
@@ -292,7 +320,7 @@ export class CloudCommitClient {
     }
 
     // 2. Validate configuration
-    const urlCheck = this.getValidatedBaseUrl();
+    const urlCheck = await this.resolveValidatedBaseUrl();
     if (!urlCheck.isValid || !urlCheck.normalizedUrl) {
       return {
         outcome: 'request_not_submitted',
