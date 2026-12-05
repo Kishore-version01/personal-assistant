@@ -160,3 +160,34 @@ def test_run_worker_starts_and_stops_cleanly(monkeypatch):
 
     assert started == ["reminder", "session"]
     assert stopped == ["reminder", "session"]
+
+
+def test_create_supabase_client_disables_http2():
+    from cloud.db.supabase_client import create_supabase_client
+
+    client = create_supabase_client("https://example.supabase.co", "dummy-key")
+    http_client = client.options.httpx_client
+    assert http_client is not None
+    assert http_client._transport._pool._http2 is False
+    assert client.postgrest.session is http_client
+
+
+def test_get_session_repository_caches_supabase_instance(monkeypatch):
+    from cloud.api import dependencies
+
+    created = []
+
+    class DummyRepo:
+        pass
+
+    monkeypatch.setattr(dependencies.cloud_settings, "SUPABASE_URL", "https://real.supabase.co")
+    monkeypatch.setattr(dependencies.cloud_settings, "SUPABASE_SERVICE_ROLE_KEY", "service-key")
+    monkeypatch.setattr(dependencies, "_cached_supabase_session_repo", None)
+    monkeypatch.setattr(dependencies, "_cached_supabase_config", None)
+    monkeypatch.setattr(dependencies, "SupabaseSessionRepository", lambda: created.append(1) or DummyRepo())
+
+    first = dependencies.get_session_repository()
+    second = dependencies.get_session_repository()
+
+    assert first is second
+    assert len(created) == 1

@@ -204,9 +204,9 @@ def get_reminder_repository() -> ReminderRepository:
 
     if cloud_settings.is_supabase_configured:
         try:
-            from supabase import create_client
+            from cloud.db.supabase_client import create_supabase_client
             key = cloud_settings.SUPABASE_SERVICE_ROLE_KEY or cloud_settings.SUPABASE_KEY
-            client = create_client(cloud_settings.SUPABASE_URL, key)
+            client = create_supabase_client(cloud_settings.SUPABASE_URL, key)
             logger.info("Initialized SupabaseReminderRepository with live Supabase client.")
             _global_repository = SupabaseReminderRepository(client)
             return _global_repository

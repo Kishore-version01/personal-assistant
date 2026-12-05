@@ -44,8 +44,8 @@ class SupabaseSessionRepository(SessionRepository):
             )
 
         try:
-            import supabase
-            self.client = supabase.create_client(url, key)
+            from cloud.db.supabase_client import create_supabase_client
+            self.client = create_supabase_client(url, key)
         except Exception as e:
             raise RepositoryError(
                 f"Failed to initialize Supabase client: {self._sanitize_error(e)}"

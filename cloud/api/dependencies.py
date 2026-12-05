@@ -19,6 +19,8 @@ API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 # Module-level default in-memory repository for local development and non-production fallback
 _default_in_memory_session_repo = InMemorySessionRepository()
+_cached_supabase_session_repo: SupabaseSessionRepository | None = None
+_cached_supabase_config: tuple[str, str] | None = None
 
 
 def verify_api_key(
@@ -63,9 +65,20 @@ def get_session_repository() -> SessionRepository:
     Defaults to InMemorySessionRepository in non-production local environments.
     Can be overridden in tests via app.dependency_overrides.
     """
+    global _cached_supabase_session_repo, _cached_supabase_config
+
     if cloud_settings.is_supabase_configured:
+        config_key = (
+            cloud_settings.SUPABASE_URL,
+            cloud_settings.SUPABASE_SERVICE_ROLE_KEY or cloud_settings.SUPABASE_KEY,
+        )
+        if _cached_supabase_session_repo is not None and _cached_supabase_config == config_key:
+            return _cached_supabase_session_repo
         try:
-            return SupabaseSessionRepository()
+            repo = SupabaseSessionRepository()
+            _cached_supabase_session_repo = repo
+            _cached_supabase_config = config_key
+            return repo
         except Exception as e:
             logger.error("Failed to initialize SupabaseSessionRepository: %s", e)
             if cloud_settings.ENVIRONMENT == "production":
